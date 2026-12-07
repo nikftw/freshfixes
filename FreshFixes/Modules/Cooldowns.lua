@@ -26,8 +26,17 @@ FF.Init("Cooldowns", function()
         clickCall = true, barFills = false, showLastOn = true, barRight = true, nicknames = true,
         reqHighlight = false, reqAlert = false,
         reqSound = "RAID_WARNING", reqDuration = 8, reqIconSize = 48, reqGlow = "solid",
+        -- the optional icon-button display
+        btnShow = false, btnLocked = true, btnSize = 36, btnPerRow = 6, btnGrow = "RIGHT",
+        btnNames = true, btnClick = true,
     })
     db.off = db.off or {} -- [spell] = true: not shown
+    -- [spell] = true: has a button (its own list, separate from the bars' db.off)
+    db.btnSpells = db.btnSpells or {
+        ["Rebirth"] = true, ["Soulstone Resurrection"] = true, ["Innervate"] = true, ["Mana Tide Totem"] = true,
+        ["Tranquility"] = true, ["Power Infusion"] = true, ["Divine Intervention"] = true, ["Lay on Hands"] = true,
+        ["Blessing of Protection"] = true,
+    }
     db.extra = db.extra or {} -- [spell name] = cooldown seconds (user additions)
 
     -- Checked against Wowhead's Forever spell database (Dec 2026). Order = priority.
@@ -172,8 +181,13 @@ FF.Init("Cooldowns", function()
         end
     end
 
+    -- Either display on, and in dungeons and raids only unless open world is on
+    local function active()
+        return (db.show or db.btnShow) and (db.openWorld or FF.InGroupContent())
+    end
+
     FF.OnComm("D", function(payload, channel, display, key)
-        if channel == "WHISPER" or channel == "GUILD" or not (db.show and (db.openWorld or FF.InGroupContent())) then
+        if channel == "WHISPER" or channel == "GUILD" or not active() then
             return
         end
         local op, data = payload:sub(1, 1), payload:sub(2)
@@ -216,7 +230,7 @@ FF.Init("Cooldowns", function()
             or #msg > 255 or not ORA_CHANNELS[channel] then
             return
         end
-        if not (db.show and (db.openWorld or FF.InGroupContent())) then
+        if not active() then
             return
         end
         local op, a, b = strsplit(" ", msg)
@@ -247,10 +261,6 @@ FF.Init("Cooldowns", function()
     local casts = CreateFrame("Frame")
     local others = CreateFrame("Frame") -- group members' casts (players without an add-on)
     local sentTo = {} -- [spell name] = target name from UNIT_SPELLCAST_SENT
-    -- Dungeons and raids only, unless open world is on
-    local function active()
-        return db.show and (db.openWorld or FF.InGroupContent())
-    end
 
     local function listenCasts()
         casts:UnregisterAllEvents()
@@ -390,7 +400,7 @@ FF.Init("Cooldowns", function()
                     members[s] = nil
                 end
             end
-            local on = db.show and (db.openWorld or FF.InGroupContent())
+            local on = active()
             if on and inGroup and not wasInGroup then
                 FF.Send("D", "Q", "GROUP")
             end
@@ -406,6 +416,83 @@ FF.Init("Cooldowns", function()
     -- Window
     ---------------------------------------------------------------------------
     local win
+
+    -- Test mode: a made-up group kept in its own table (never in `members`,
+    -- never sent anywhere), shown instead of the real data until it's cleared
+    -- (second press) or after TEST_SECONDS.
+    local TEST_SECONDS = 30
+    local TEST_GROUP = {
+        { "Oakhorn", "DRUID", { "Rebirth", "Innervate", "Tranquility", "Challenging Roar" } },
+        { "Leafsong", "DRUID", { "Rebirth", "Innervate", "Tranquility" } },
+        { "Stormcall", "SHAMAN", { "Reincarnation", "Mana Tide Totem" } },
+        { "Lightwell", "PRIEST", { "Power Infusion", "Fear Ward", "Contingency Plan", "Divine Grace" } },
+        { "Brightvow", "PALADIN", { "Divine Intervention", "Lay on Hands", "Blessing of Protection", "Divine Shield" } },
+        { "Felspark", "WARLOCK", { "Soulstone Resurrection" } },
+        { "Ironwall", "WARRIOR", { "Shield Wall", "Last Stand", "Challenging Shout", "Recklessness", "Retaliation" } },
+        { "Frostweave", "MAGE", { "Ice Block", "Evocation" } },
+    }
+    local testMembers, testTimer
+
+    -- what the displays show
+    local function data()
+        return testMembers or members
+    end
+
+    local function fillTest()
+        local now, n = GetTime(), 0
+        testMembers = {}
+        for _, p in ipairs(TEST_GROUP) do
+            local m = { key = "test:" .. p[1], name = p[1], class = p[2], test = true, spells = {}, total = {}, lastOn = {} }
+            for _, spell in ipairs(p[3]) do
+                local cd = tracked[spell]
+                if cd then
+                    n = n + 1
+                    m.total[spell] = cd
+                    if n % 2 == 0 then
+                        -- on cooldown: somewhere between 5% and 90% of it left
+                        m.spells[spell] = now + math.floor(cd * (0.05 + math.random() * 0.85))
+                        if n % 4 == 0 then
+                            m.lastOn[spell] = TEST_GROUP[math.random(#TEST_GROUP)][1]
+                        end
+                    else
+                        m.spells[spell] = now
+                    end
+                end
+            end
+            testMembers[m.key] = m
+        end
+    end
+
+    local function stopTest()
+        if testTimer then
+            testTimer:Cancel()
+            testTimer = nil
+        end
+        if testMembers then
+            testMembers = nil
+            M.Refresh()
+        end
+    end
+
+    -- Test button / "/ff cd test": on, or off again if it's already on
+    function M.Test()
+        if testMembers then
+            stopTest()
+            FF.print("Raid cooldowns test cleared.")
+            return
+        end
+        if not (db.show or db.btnShow) then
+            FF.print("Turn on the cooldown bars or buttons first, then press Test.")
+            return
+        end
+        fillTest()
+        testTimer = C_Timer.NewTimer(TEST_SECONDS, function()
+            testTimer = nil
+            stopTest()
+        end)
+        FF.print(("Raid cooldowns test: made-up entries for %d seconds (press Test again to clear). Nothing is sent."):format(TEST_SECONDS))
+        M.Refresh()
+    end
 
     -- Sorting (MRT-style rules). Keys compared in order; ties fall through.
     local SORTS = {
@@ -448,10 +535,16 @@ FF.Init("Cooldowns", function()
 
     -- Row clicks: whisper the player to use it, or (shift) call it in group chat
     local function callCooldown(d, button)
-        if button ~= "LeftButton" or not d.spell then
+        if button ~= "LeftButton" or not d.spell or not d.who then
             return
         end
         local status = d.left > 0 and (" (ready in " .. FF.Clock(d.left) .. ")") or ""
+        if d.test then
+            -- made-up entry: say what would happen, never send anything
+            FF.print(("Test mode - would %s: %s please%s"):format(IsShiftKeyDown() and "ask the group" or ("whisper " .. d.who),
+                d.spell, status))
+            return
+        end
         -- the global SendChatMessage is only a deprecation fallback on Forever
         local send = (C_ChatInfo and C_ChatInfo.SendChatMessage) or SendChatMessage
         if not send then
@@ -487,11 +580,14 @@ FF.Init("Cooldowns", function()
         if not db.locked then
             return true -- unlocked to be moved
         end
-        return active() and (IsInRaid() or (IsInGroup() and not db.raidOnly)) and next(members) ~= nil
+        if testMembers then
+            return db.show
+        end
+        return db.show and active() and (IsInRaid() or (IsInGroup() and not db.raidOnly)) and next(members) ~= nil
     end
 
     local ticking -- something is on cooldown: redraw on the timer
-    function M.Refresh()
+    local function refreshBars()
         if not visible() then
             if win then
                 win:Hide()
@@ -509,7 +605,7 @@ FF.Init("Cooldowns", function()
                 if acc > 0.5 then
                     acc = 0
                     if ticking then
-                        M.Refresh()
+                        refreshBars()
                     end
                 end
             end)
@@ -524,7 +620,7 @@ FF.Init("Cooldowns", function()
         win.title:SetText(db.locked and "Raid Cooldowns" or "Raid Cooldowns - drag me")
         win:SetGrid(db.perColumn, db.columns, db.width)
         local list = {}
-        for _, m in pairs(members) do
+        for _, m in pairs(data()) do
             for spell, ready in pairs(m.spells) do
                 if tracked[spell] and not db.off[spell] and (not db.onlyOnCooldown or ready > now) then
                     list[#list + 1] = { m = m, spell = spell, left = math.max(0, ready - now) }
@@ -552,12 +648,282 @@ FF.Init("Cooldowns", function()
                 -- default: the red drains away as the cooldown comes back
                 bar = e.left > 0 and (db.barFills and (1 - frac) or frac) or nil,
                 barColor = { 0.8, 0.3, 0.2 },
-                spell = e.spell, who = e.m.name, left = e.left,
+                spell = e.spell, who = e.m.name, left = e.left, test = e.m.test,
                 onClick = db.clickCall and callCooldown or nil,
             }
         end
         win:SetRows(rows)
         win:Show()
+    end
+
+    ---------------------------------------------------------------------------
+    -- Buttons: optional second display, one icon per chosen spell. Swipe and
+    -- clock while nobody has it, count of who has it ready, tooltip lists all.
+    ---------------------------------------------------------------------------
+    local bwin
+    local btns = {}
+    local btnTicking
+    local BTN_GAP = 4
+
+    local function btnVisible()
+        if not db.btnLocked then
+            return true -- unlocked to be moved
+        end
+        if testMembers then
+            return db.btnShow
+        end
+        return db.btnShow and active() and (IsInRaid() or (IsInGroup() and not db.raidOnly)) and next(members) ~= nil
+    end
+
+    local function shownName(m)
+        return db.nicknames and FF.NickOr(m.key, m.name) or m.name
+    end
+
+    -- Everyone with `spell`: ready first (others before me, so a click never
+    -- whispers myself while someone else has it), then soonest back
+    local function holders(spell, now)
+        local list = {}
+        local me = myKey or FF.UnitKey("player")
+        for _, m in pairs(data()) do
+            local ready = m.spells[spell]
+            if ready then
+                list[#list + 1] = { m = m, left = math.max(0, ready - now),
+                    mine = (not m.test and me and FF.SameChar(m.key, me)) and true or false }
+            end
+        end
+        table.sort(list, function(a, b)
+            if (a.left > 0) ~= (b.left > 0) then
+                return a.left == 0
+            end
+            if a.left ~= b.left then
+                return a.left < b.left
+            end
+            if a.mine ~= b.mine then
+                return b.mine
+            end
+            return (a.m.name or "") < (b.m.name or "")
+        end)
+        return list
+    end
+
+    local function btnTip(b)
+        local d = b.data
+        if not d then
+            return
+        end
+        local lines = {}
+        for _, h in ipairs(d.list) do
+            lines[#lines + 1] = { text = FF.ClassColor(h.m.class, shownName(h.m)) .. "  "
+                .. (h.left > 0 and (FF.Hex(FF.C.muted) .. FF.Clock(h.left) .. "|r") or (FF.Hex(FF.C.good) .. "Ready|r")) }
+        end
+        if #lines == 0 then
+            lines[1] = { text = FF.Hex(FF.C.muted) .. "Nobody in the group has it|r" }
+        elseif db.btnClick then
+            lines[#lines + 1] = { text = FF.Hex(FF.C.muted) .. "Click: whisper " .. d.who .. ". Shift-click: ask the group.|r" }
+        end
+        FF.TipRich(b, d.spell, lines)
+    end
+
+    local function saveBtnPos()
+        bwin:StopMovingOrSizing()
+        FF.SavePosition(bwin, "CDButtons")
+    end
+
+    local function startBtnMove()
+        if not db.btnLocked then
+            bwin:StartMoving()
+        end
+    end
+
+    local function makeBtn()
+        local b = CreateFrame("Button", nil, bwin)
+        b:RegisterForClicks("LeftButtonUp")
+        b:RegisterForDrag("LeftButton")
+        b:SetScript("OnDragStart", startBtnMove)
+        b:SetScript("OnDragStop", saveBtnPos)
+        b.icon = b:CreateTexture(nil, "ARTWORK")
+        b.icon:SetPoint("TOP")
+        b.icon:SetTexCoord(0.08, 0.92, 0.08, 0.92)
+        b.bg = b:CreateTexture(nil, "BACKGROUND")
+        b.bg:SetPoint("TOPLEFT", b.icon, "TOPLEFT", -1, 1)
+        b.bg:SetPoint("BOTTOMRIGHT", b.icon, "BOTTOMRIGHT", 1, -1)
+        b.bg:SetColorTexture(0, 0, 0, 0.7)
+        b.cd = CreateFrame("Cooldown", nil, b, "CooldownFrameTemplate")
+        b.cd:SetAllPoints(b.icon)
+        b.cd:SetDrawEdge(false)
+        b.cd:SetHideCountdownNumbers(true) -- our own clock, same as the bars
+        local over = CreateFrame("Frame", nil, b) -- text above the swipe
+        over:SetAllPoints(b.icon)
+        over:SetFrameLevel(b.cd:GetFrameLevel() + 2)
+        b.timer = over:CreateFontString(nil, "OVERLAY")
+        b.timer:SetPoint("CENTER", 0, 0)
+        b.count = over:CreateFontString(nil, "OVERLAY")
+        b.count:SetPoint("BOTTOMRIGHT", -1, 2)
+        b.label = FF.Text(b, "small")
+        b.label:SetPoint("TOP", b.icon, "BOTTOM", 0, -1)
+        b.label:SetWordWrap(false)
+        local hl = b:CreateTexture(nil, "HIGHLIGHT")
+        hl:SetAllPoints(b.icon)
+        hl:SetColorTexture(1, 1, 1, 0.12)
+        b:SetScript("OnEnter", btnTip)
+        b:SetScript("OnLeave", FF.HideTip)
+        b:SetScript("OnClick", function(self, button)
+            if self.data and db.btnClick then
+                callCooldown(self.data, button)
+            end
+        end)
+        return b
+    end
+
+    local refreshButtons
+    local function ensureBtnWin()
+        if bwin then
+            return bwin
+        end
+        bwin = CreateFrame("Frame", "FreshFixesCDButtons", UIParent)
+        bwin:SetSize(100, 40)
+        bwin:SetClampedToScreen(true)
+        bwin:SetMovable(true)
+        bwin:RegisterForDrag("LeftButton")
+        bwin:SetScript("OnDragStart", startBtnMove)
+        bwin:SetScript("OnDragStop", saveBtnPos)
+        FF.RestorePosition(bwin, "CDButtons", "CENTER", 0, -200)
+        bwin.shade = bwin:CreateTexture(nil, "BACKGROUND", nil, -8) -- only while unlocked
+        bwin.shade:SetPoint("TOPLEFT", -2, 2)
+        bwin.shade:SetPoint("BOTTOMRIGHT", 2, -2)
+        bwin.shade:SetColorTexture(0, 0, 0, 0.4)
+        bwin.hint = FF.Text(bwin, "small")
+        bwin.hint:SetPoint("BOTTOMLEFT", bwin, "TOPLEFT", 0, 4)
+        bwin.hint:SetText("Cooldown Buttons - drag me")
+        local acc = 0
+        bwin:SetScript("OnUpdate", function(_, dt)
+            acc = acc + dt
+            if acc > 0.5 then
+                acc = 0
+                if btnTicking then
+                    refreshButtons()
+                end
+            end
+        end)
+        return bwin
+    end
+
+    refreshButtons = function()
+        if not btnVisible() then
+            btnTicking = false
+            if bwin then
+                bwin:Hide()
+            end
+            return
+        end
+        ensureBtnWin()
+        local now = GetTime()
+        local size = math.max(16, tonumber(db.btnSize) or 36)
+        local per = math.max(1, tonumber(db.btnPerRow) or 6)
+        local labelH = db.btnNames and 12 or 0
+        local cellW, cellH = size + BTN_GAP, size + labelH + BTN_GAP
+        local shown = {}
+        for _, spell in ipairs(order) do
+            if db.btnSpells[spell] then
+                local list = holders(spell, now)
+                -- unlocked: every chosen spell, so the full layout can be placed
+                if #list > 0 or not db.btnLocked then
+                    shown[#shown + 1] = { spell = spell, list = list }
+                end
+            end
+        end
+        local unlocked = not db.btnLocked
+        bwin:EnableMouse(unlocked)
+        bwin.shade:SetShown(unlocked)
+        bwin.hint:SetShown(unlocked)
+        if #shown == 0 and not unlocked then
+            btnTicking = false
+            bwin:Hide()
+            return
+        end
+        btnTicking = false
+        local timerFont, countFont = math.max(9, math.floor(size * 0.34)), math.max(9, math.floor(size * 0.36))
+        for i, s in ipairs(shown) do
+            local b = btns[i] or makeBtn()
+            btns[i] = b
+            local along, across = (i - 1) % per, math.floor((i - 1) / per)
+            local col, row = along, across
+            if db.btnGrow == "DOWN" then
+                col, row = across, along
+            end
+            b:ClearAllPoints()
+            b:SetPoint("TOPLEFT", col * cellW, -row * cellH)
+            b:SetSize(size, size + labelH)
+            b.icon:SetSize(size, size)
+            b.icon:SetTexture(spellIcon(s.spell))
+            if b.fontSize ~= size then
+                b.timer:SetFont(FF.FONT, timerFont, "OUTLINE")
+                b.count:SetFont(FF.FONT, countFont, "OUTLINE")
+                b.fontSize = size
+            end
+            b.label:SetWidth(size + BTN_GAP)
+            local list, ready = s.list, 0
+            for _, h in ipairs(list) do
+                if h.left <= 0 then
+                    ready = ready + 1
+                else
+                    btnTicking = true
+                end
+            end
+            local first = list[1]
+            if first and ready == 0 then
+                -- nobody has it: dim, swipe and clock to whoever gets it back first
+                local total = first.m.total and first.m.total[s.spell] or tracked[s.spell]
+                local start = first.m.spells[s.spell] - total
+                if b.cdStart ~= start or b.cdDur ~= total then
+                    b.cd:SetCooldown(start, total)
+                    b.cdStart, b.cdDur = start, total
+                end
+                b.icon:SetDesaturated(true)
+                b.icon:SetAlpha(0.6)
+                b.timer:SetText(FF.Clock(first.left))
+                b.count:SetText("")
+            else
+                if b.cdStart then
+                    b.cd:Clear()
+                    b.cdStart, b.cdDur = nil, nil
+                end
+                b.icon:SetDesaturated(not first)
+                b.icon:SetAlpha(first and 1 or 0.35)
+                b.timer:SetText("")
+                b.count:SetText(ready > 0 and tostring(ready) or "")
+            end
+            if db.btnNames and first then
+                b.label:SetText(ready > 0 and FF.ClassColor(first.m.class, shownName(first.m))
+                    or (FF.Hex(FF.C.muted) .. shownName(first.m) .. "|r"))
+            else
+                b.label:SetText("")
+            end
+            b.label:SetShown(db.btnNames and true or false)
+            b.data = { spell = s.spell, list = list, who = first and first.m.name, left = first and first.left or 0,
+                test = first and first.m.test }
+            b:Show()
+            if b:IsMouseOver() then
+                btnTip(b) -- keep an open tooltip current
+            end
+        end
+        for i = #shown + 1, #btns do
+            btns[i]:Hide()
+            btns[i].data = nil
+        end
+        local n = math.max(1, #shown)
+        local along, across = math.min(n, per), math.ceil(n / per)
+        local cols, rows = along, across
+        if db.btnGrow == "DOWN" then
+            cols, rows = across, along
+        end
+        bwin:SetSize(math.max(size, cols * cellW - BTN_GAP), math.max(size, rows * cellH - BTN_GAP))
+        bwin:Show()
+    end
+
+    function M.Refresh()
+        refreshBars()
+        refreshButtons()
     end
 
     ---------------------------------------------------------------------------
@@ -908,15 +1274,17 @@ FF.Init("Cooldowns", function()
     FF.On("FF_READY", applyRequest)
 
     FF.Settings("Cooldowns", function(L)
+        local TEST_TIP = ("Fills the bars and buttons with made-up cooldowns for %d seconds so you can place them. Nothing is sent. Press again to clear."):format(TEST_SECONDS)
         L:Header("Window")
-        L:Toggle("Show the raid cooldown window", db, "show", { onChange = M.Wake })
+        L:Toggle("Show the raid cooldown window", db, "show", { onChange = M.Wake, tip = "The list of bars" })
         L:Buttons({ { "Unlock / lock window", function()
             db.locked = not db.locked
             M.Refresh()
-        end } }, { dep = function() return db.show end })
+        end }, { "Test", M.Test, TEST_TIP } }, { dep = function() return db.show end })
         local on = function() return db.show end
-        L:Toggle("Only in raids (not parties)", db, "raidOnly", { dep = on, onChange = M.Refresh })
-        L:Toggle("Also work in the open world", db, "openWorld", { dep = on, tip = "Off: only inside dungeons and raids",
+        local anyOn = function() return db.show or db.btnShow end
+        L:Toggle("Only in raids (not parties)", db, "raidOnly", { dep = anyOn, onChange = M.Refresh })
+        L:Toggle("Also work in the open world", db, "openWorld", { dep = anyOn, tip = "Off: only inside dungeons and raids",
             onChange = M.Wake })
         L:Toggle("Only list spells that are on cooldown", db, "onlyOnCooldown", { dep = on, onChange = M.Refresh })
         L:Toggle("Show spell names", db, "showSpellName", { dep = on, onChange = M.Refresh, tip = "The spell icon is always shown" })
@@ -945,6 +1313,27 @@ FF.Init("Cooldowns", function()
         L:Toggle("Click to call cooldowns", db, "clickCall", { dep = on, onChange = M.Refresh,
             tip = "Click a row: whisper that player to use it. Shift-click: ask for it in raid/party chat." })
         L:TitleToggle(db, function() return win end)
+
+        L:Header("Buttons")
+        L:Desc("A second display, on its own or next to the bars: one icon per spell you pick below, with how many have it ready and a countdown while nobody does. Hover for everyone's status.")
+        L:Toggle("Show cooldown buttons", db, "btnShow", { onChange = M.Wake })
+        local bon = function() return db.btnShow end
+        L:Buttons({ { "Unlock / lock buttons", function()
+            db.btnLocked = not db.btnLocked
+            M.Refresh()
+        end }, { "Test", M.Test, TEST_TIP } }, { dep = bon })
+        L:Slider("Icon size", db, "btnSize", 20, 64, 2, { dep = bon, onChange = M.Refresh })
+        L:Slider("Buttons per row", db, "btnPerRow", 1, 20, 1, { dep = bon, onChange = M.Refresh,
+            tip = "Per column when growing vertically" })
+        L:Select("Grow", db, "btnGrow", { { "RIGHT", "Horizontally" }, { "DOWN", "Vertically" } }, { dep = bon, onChange = M.Refresh })
+        L:Toggle("Show who has it", db, "btnNames", { dep = bon, onChange = M.Refresh,
+            tip = "Name under the icon: the first player with it ready, or (grey) whoever gets it back first" })
+        L:Toggle("Click to call cooldowns", db, "btnClick", { dep = bon, onChange = M.Refresh,
+            tip = "Click a button: whisper the first player with it ready. Shift-click: ask for it in raid/party chat." })
+        L:Desc("Spells with a button (separate from the bars' list below):")
+        for _, spell in ipairs(order) do
+            L:Toggle(("%s  (%s)"):format(spell, FF.Clock(tracked[spell])), db.btnSpells, spell, { dep = bon, onChange = M.Refresh, indent = 12 })
+        end
 
         L:Header("Requests")
         L:Toggle("Highlight on raid cooldown request", db, "reqHighlight", { onChange = M.ApplyRequest,
@@ -1042,8 +1431,10 @@ FF.Init("Cooldowns", function()
             buildList()
             M.Refresh()
             FF.print("Stopped tracking", arg)
+        elseif cmd == "test" then
+            M.Test()
         else
             FF.ShowOptions("Cooldowns")
         end
-    end, "raid cooldowns: add <spell or ID> <seconds> / remove <spell>")
+    end, "raid cooldowns: add <spell or ID> <seconds> / remove <spell> / test")
 end)
