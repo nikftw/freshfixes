@@ -55,7 +55,13 @@ FF.Init("Graphics", function()
     end
 
     local function Probe(cvar)
-        local value, default, _, _, locked, secure, readOnly = C_CVar.GetCVarInfo(cvar)
+        if type(cvar) ~= "string" then
+            return "missing", {}
+        end
+        local ok, value, default, _, _, locked, secure, readOnly = pcall(C_CVar.GetCVarInfo, cvar)
+        if not ok or not FF.readable(value) then
+            value = nil
+        end
         local info = { value = type(value) == "string" and value or nil, default = default }
         if not info.value then
             return "missing", info
@@ -75,6 +81,13 @@ FF.Init("Graphics", function()
         end
     end
 
+    -- SetCVar returns nothing for secure or read-only CVars and can raise on
+    -- bad input; guard it so one row never stops the rest.
+    local function SetCVarSafe(cvar, text)
+        local ok, result = pcall(C_CVar.SetCVar, cvar, text)
+        return ok and result == true
+    end
+
     local function Write(cvar, text)
         local state, info = Probe(cvar)
         if state ~= "ok" then
@@ -84,8 +97,8 @@ FF.Init("Graphics", function()
             return "same", info.value
         end
         RememberOriginal(cvar, info.value)
-        local ok = C_CVar.SetCVar(cvar, text)
-        local now = C_CVar.GetCVar(cvar)
+        local ok = SetCVarSafe(cvar, text)
+        local now = select(2, Probe(cvar)).value
         if Same(now, text) then
             return "changed", now
         end
@@ -211,13 +224,19 @@ FF.Init("Graphics", function()
         if value == nil then
             return false
         end
-        db.originals[cvar] = nil
         local state, info = Probe(cvar)
-        if state ~= "ok" or Same(info.value, value) then
+        if state ~= "ok" then
+            -- Keep it for a later restore unless the CVar is gone.
+            if state == "missing" then
+                db.originals[cvar] = nil
+            end
             return false
         end
-        C_CVar.SetCVar(cvar, value)
-        return true
+        db.originals[cvar] = nil
+        if Same(info.value, value) then
+            return false
+        end
+        return SetCVarSafe(cvar, value)
     end
 
     local function ApplyOutlinesOff(entry, sparkleOn)
@@ -346,7 +365,12 @@ FF.Init("Graphics", function()
                 db.values[entry.key] = nil
             end
         end
-        if not applying then
+        if applying then
+            return
+        end
+        if InCombatLockdown() then
+            ApplyAll() -- queues the whole set for PLAYER_REGEN_ENABLED
+        else
             ApplyEntry(entry)
         end
     end
@@ -404,13 +428,20 @@ FF.Init("Graphics", function()
                 end
                 local v = GetValue(entry)
                 if v ~= nil then
+                    if v == "max" then
+                        return select(2, Limits(entry))
+                    end
                     return v
                 end
-                if entry.kind == "bool" then
-                    local state, info = Probe(entry.cvar)
-                    if state ~= "missing" then
-                        return Decode(entry, info.value)
+                -- Not set by Fresh Fixes: show what the client has now.
+                local state, info = Probe(entry.cvar)
+                if state ~= "missing" then
+                    local current = Decode(entry, info.value)
+                    if current ~= nil then
+                        return current
                     end
+                end
+                if entry.kind == "bool" then
                     return entry.best
                 end
                 if entry.best == "max" then
@@ -488,7 +519,13 @@ FF.Init("Graphics", function()
         L:Toggle("Also set Raid / Battleground graphics", db, "raid", {
             tip = "Writes each setting's raidGraphics* / RAID* twin when the client has one.",
             onChange = function()
-                if type(db.preset) == "number" then
+                if not db.raid and not InCombatLockdown() then
+                    -- Hand the Raid / Battleground twins back to the user.
+                    for _, entry in ipairs(Cat.ENTRIES) do
+                        RestoreOriginal(entry.raid)
+                    end
+                end
+                if type(db.preset) == "number" or next(db.values) then
                     M.Apply()
                 end
             end,
@@ -519,7 +556,7 @@ FF.Init("Graphics", function()
                 L:Desc(section.note)
             end
             for _, entry in ipairs(section.entries) do
-                if IsSupported(entry) then
+                if IsSupported(entry) and Probe(entry.cvar) ~= "missing" then
                     local px = proxyFor(entry)
                     if entry.kind == "bool" then
                         L:Toggle(entry.label, px, "v", { tip = entry.tip })

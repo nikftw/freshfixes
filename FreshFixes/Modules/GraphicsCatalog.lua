@@ -210,7 +210,7 @@ ns.SECTIONS = {
             -- are unknown; it reports a clamp as Client limit.
             { key = "wmoLodDist", cvar = "wmoLodDist", where = false, raid = "RAIDwmoLodDist",
               label = "Building detail distance", kind = "range", min = 100, max = 2000, step = 10, best = 2000,
-              tip = "Distance before buildings and large structures switch to lower detail. Blizzard's top setting is 800; higher values are tried, and the status shows if the client limits them." },
+              tip = "Distance before buildings and large structures switch to lower detail. Blizzard's top setting is 800; higher values are tried, and the client may cap them." },
             { key = "wmoLodScale", cvar = "wmoLodDistScale", where = false,
               label = "Building detail scale", kind = "range", min = 0.5, max = 2, step = 0.1, best = 2,
               format = function(value) return string.format("%.1fx", value) end,
@@ -247,10 +247,14 @@ ns.SECTIONS = {
     {
         kind = "always", title = "Spell effects",
         entries = {
+            -- Blizzard's particle density list (Graphics.lua, forever 1.60.1
+            -- 71309) depends on secondary lighting: with it 0-4 are Low to
+            -- Ultra, without it 0 is Disabled and 1-5 are Low to Ultra. The
+            -- values are swapped below once C_VideoOptions answers.
             { key = "particleDensity", cvar = "graphicsParticleDensity", where = "Options > Graphics", raid = "raidGraphicsParticleDensity", preset = true,
               label = "Particle density", kind = "choice", values = { 1, 2, 3, 4, 5 },
               labels = { "Low", "Fair", "Medium", "High", "Ultra" },
-              best = 5, ownUntilPreset = true,
+              best = 5, ownUntilPreset = true, densityShift = true,
               tip = "Particles per effect. Ultra draws every particle of every spell effect, so no combat cue is thinned out. Disabled is not offered: Blizzard warns it removes combat cues." },
             { key = "spellDensity", cvar = "graphicsSpellDensity", where = "Options > Graphics", raid = "raidGraphicsSpellDensity", preset = true,
               label = "Spell density", kind = "choice", values = { 0, 1, 2 },
@@ -267,8 +271,8 @@ ns.SECTIONS = {
             -- October 2026) the shield looked the same at Fair, Medium and
             -- High, so the tip promises nothing about spell glows (0.15.1).
             { key = "lightMode", cvar = "graphicsLightMode", where = "Options > Graphics", raid = "raidGraphicsLightMode", preset = true,
-              label = "Lighting mode", kind = "choice", values = { 0, 1, 2 },
-              labels = { [0] = "Fair", "Medium", "High" }, best = 2, ownUntilPreset = true,
+              label = "Lighting mode", kind = "choice", values = { 0, 1, 2, 3 },
+              labels = { [0] = "Fair", "Medium", "High", "Ultra" }, best = 2, ownUntilPreset = true,
               supported = VideoSupport("IsSecondaryLightingSupported"),
               tip = "Blizzard's Lighting Mode: how fully the game draws its lights. High is Blizzard's default. Higher costs some GPU." },
         },
@@ -368,7 +372,7 @@ ns.SECTIONS = {
             { key = "maxZoom", cvar = "cameraDistanceMaxZoomFactor", where = "Options > Controls",
               label = "Max camera distance", kind = "range", min = 1, max = 2.6, step = 0.1, best = 2.6,
               format = function(value) return string.format("%.1f", value) end,
-              tip = "How far you can zoom the camera out. 2.6 is the client maximum." },
+              tip = "How far you can zoom the camera out. Blizzard's Forever slider stops at 2.0; higher values are tried, and the client may cap them." },
             { key = "fov", cvar = "cameraFov", where = "Options > Graphics",
               label = "Field of view", kind = "range", min = 50, max = 90, step = 5, best = "max", limits = "fov",
               tip = "Blizzard's Field of View slider. Wider shows more around you. Range comes from the client." },
@@ -420,6 +424,25 @@ if FLAGS and FLAGS.Gamepad and FLAGS.Any then
                 label = "Interact key targeting", kind = "choice", values = { FLAGS.Gamepad, FLAGS.Any },
                 labels = { [FLAGS.Gamepad] = "Gamepad only", [FLAGS.Any] = "Always" }, best = FLAGS.Any,
                 tip = "Blizzard's Enable Interact Key option. Always picks the nearest thing you can interact with, with mouse and keyboard too, so the interact icons below can mark it and the Interact key binding can use it. Gamepad only is Blizzard's default." })
+        end
+    end
+end
+
+-- With secondary lighting Blizzard's particle density runs 0 (Low) to 4
+-- (Ultra); the default 1-5 list would ask for a level the client lacks.
+local video = C_VideoOptions
+local okLight, secondaryLighting = false, false
+if video and type(video.IsSecondaryLightingSupported) == "function" then
+    okLight, secondaryLighting = pcall(video.IsSecondaryLightingSupported)
+end
+if okLight and secondaryLighting == true then
+    for _, section in ipairs(ns.SECTIONS) do
+        for _, entry in ipairs(section.entries) do
+            if entry.densityShift then
+                entry.values = { 0, 1, 2, 3, 4 }
+                entry.labels = { [0] = "Low", "Fair", "Medium", "High", "Ultra" }
+                entry.best = 4
+            end
         end
     end
 end
