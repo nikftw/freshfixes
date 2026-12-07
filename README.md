@@ -16,11 +16,10 @@ Or from this repo: `python tools/sync.py` mirrors into that path. `/ff` opens se
 
 | Module | What it does |
 | --- | --- |
-| **General** | Setting profiles (export/import/share), guild roster export. |
+| **General** | Setting profiles (export/import/share), a "Check raid gear" button (`/ff gear`) that inspects your raid or party for missing enchants and empty slots, guild roster export. |
 | **Nicknames** | Guild-shared nicknames on raid frames, groups, and tooltips. |
 | **Group Setup** | Import/apply raid layouts, auto-assist, and always-mark players. |
 | **Consumes** | Flask/food/weapon buff check on ready check; reports to the lead. |
-| **Gear Check** | Missing enchants, gems, empty slots, and item level on ready check. |
 | **Raid Cooldowns** | Shared raid cooldown tracking and request alerts between Fresh Fixes users. |
 | **Quality of Life** | Auto-repair, sell junk, faster loot, invite filters, and other Leatrix-style tweaks. |
 | **Map** | Unexplored tint, map icons, scale/fade, and unlocking the world map. |
