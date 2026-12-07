@@ -366,7 +366,10 @@ end
 
 -- Raid-warning style centre-screen message
 function FF.Alert(text)
-    if RaidNotice_AddMessage and RaidWarningFrame then
+    -- RaidNotice_AddMessage is only a deprecation fallback on Forever
+    if RaidWarningUtil and RaidWarningUtil.AddMessage then
+        RaidWarningUtil.AddMessage(text, ChatTypeInfo.RAID_WARNING)
+    elseif RaidNotice_AddMessage and RaidWarningFrame then
         RaidNotice_AddMessage(RaidWarningFrame, text, ChatTypeInfo.RAID_WARNING)
     end
 end

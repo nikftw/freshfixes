@@ -136,8 +136,9 @@ FF.Init("DropCheapest", function()
         if v <= 0 then
             return "no value"
         end
-        if type(GetCoinTextureString) == "function" then
-            local ok, text = pcall(GetCoinTextureString, v)
+        local coins = (C_CurrencyInfo and C_CurrencyInfo.GetCoinTextureString) or GetCoinTextureString
+        if type(coins) == "function" then
+            local ok, text = pcall(coins, v)
             if ok and type(text) == "string" then
                 return text
             end

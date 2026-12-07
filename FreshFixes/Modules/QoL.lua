@@ -218,7 +218,8 @@ FF.Init("QoL", function()
 
     -- The game won't take a resurrect until the corpse recovery delay is up.
     local function acceptRes()
-        if not db.acceptResurrect or (IsEncounterInProgress and IsEncounterInProgress()) then
+        local encounter = (C_InstanceEncounter and C_InstanceEncounter.IsEncounterInProgress) or IsEncounterInProgress
+        if not db.acceptResurrect or (encounter and encounter()) then
             return
         end
         AcceptResurrect()

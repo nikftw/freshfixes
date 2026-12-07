@@ -135,7 +135,12 @@ FF.Init("Blessings", function()
     end
     local function knows(id)
         if not id then return end
-        -- Prefer IsPlayerSpell (covers overrides); fall back to IsSpellKnown.
+        -- C_SpellBook.IsSpellKnown is the real API on Forever; IsPlayerSpell /
+        -- IsSpellKnown only exist with loadDeprecationFallbacks.
+        if C_SpellBook and C_SpellBook.IsSpellKnown then
+            local ok, r = pcall(C_SpellBook.IsSpellKnown, id)
+            if ok and readable(r) and r then return true end
+        end
         if IsPlayerSpell then
             local ok, r = pcall(IsPlayerSpell, id)
             if ok and readable(r) and r then return true end
@@ -346,12 +351,21 @@ FF.Init("Blessings", function()
 
     local function mySpec()
         -- Primary talent tab (1..3) by points invested; 0 unknown. Works for any class.
-        if not GetTalentTabInfo then return 0 end
+        -- C_SpecializationInfo is the real API on Forever; GetTalentTabInfo is
+        -- only there with loadDeprecationFallbacks.
+        local S = C_SpecializationInfo
+        if not ((S and S.GetSpecializationInfo) or GetTalentTabInfo) then return 0 end
         local best, spec = 0, 0
         for t = 1, 3 do
-            local ok, a, b, c, d, e = pcall(GetTalentTabInfo, t)
-            local pts = ok and ((type(c) == "number" and c) or (type(e) == "number" and e) or (type(d) == "number" and d)) or 0
-            if type(pts) == "number" and pts > best then best, spec = pts, t end
+            local pts = 0
+            if S and S.GetSpecializationInfo then
+                local ok, _, _, _, _, _, _, p = pcall(S.GetSpecializationInfo, t)
+                if ok and readable(p) and type(p) == "number" then pts = p end
+            elseif GetTalentTabInfo then
+                local ok, a, b, c, d, e = pcall(GetTalentTabInfo, t)
+                pts = ok and ((type(c) == "number" and c) or (type(e) == "number" and e) or (type(d) == "number" and d)) or 0
+            end
+            if readable(pts) and type(pts) == "number" and pts > best then best, spec = pts, t end
         end
         return spec
     end

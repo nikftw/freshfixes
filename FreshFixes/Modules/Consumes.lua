@@ -360,15 +360,31 @@ FF.Init("Consumes", function()
         names = {}, items = HEALTHSTONES, spells = {}, auraNames = {}, resolved = {} }
 
     -- Talent tab with the most points (0 = none / unknown)
-    local function talentTab()
-        if not GetTalentTabInfo then
-            return 0
+    -- GetTalentTabInfo is only a deprecation fallback on Forever;
+    -- C_SpecializationInfo.GetSpecializationInfo (7th return) is the real API.
+    local function tabPoints(t)
+        local S = C_SpecializationInfo
+        if S and S.GetSpecializationInfo then
+            local ok, _, _, _, _, _, _, pts = pcall(S.GetSpecializationInfo, t)
+            if ok and readable(pts) and type(pts) == "number" then
+                return pts
+            end
         end
+        if GetTalentTabInfo then
+            local ok, _, _, c, _, e = pcall(GetTalentTabInfo, t)
+            local pts = ok and ((type(c) == "number" and c) or (type(e) == "number" and e))
+            if readable(pts) and type(pts) == "number" then
+                return pts
+            end
+        end
+        return 0
+    end
+
+    local function talentTab()
         local best, tab = 0, 0
         for t = 1, 3 do
-            local ok, _, _, c, _, e = pcall(GetTalentTabInfo, t)
-            local pts = ok and ((type(c) == "number" and c) or (type(e) == "number" and e)) or 0
-            if readable(pts) and pts > best then
+            local pts = tabPoints(t)
+            if pts > best then
                 best, tab = pts, t
             end
         end
@@ -561,7 +577,24 @@ FF.Init("Consumes", function()
             local exp = readable(a.expirationTime) and a.expirationTime or 0
             auras[#auras + 1] = { id = a.spellId, name = lname, icon = a.icon, left = exp > 0 and exp - now or nil }
         end
-        local mh, mhExpires, _, _, oh, ohExpires = GetWeaponEnchantInfo()
+        -- GetWeaponEnchantInfo is only a deprecation fallback on Forever
+        -- (loadDeprecationFallbacks); C_PaperDollInfo is the real API.
+        local mh, mhExpires, oh, ohExpires
+        local P = C_PaperDollInfo
+        if P and P.GetTemporaryEnchantmentInfo then
+            local function temp(slot)
+                local ok, info = pcall(P.GetTemporaryEnchantmentInfo, slot)
+                if ok and type(info) == "table" then
+                    return true, info.remainingTimeMs
+                end
+                return false
+            end
+            mh, mhExpires = temp(16)
+            oh, ohExpires = temp(17)
+        elseif GetWeaponEnchantInfo then
+            local _
+            mh, mhExpires, _, _, oh, ohExpires = GetWeaponEnchantInfo()
+        end
         local flaskIds, flaskNames = lookup("flask")
         local foodIds, foodNames = lookup("food")
         local elixirIds, elixirNames = lookup("elixir")

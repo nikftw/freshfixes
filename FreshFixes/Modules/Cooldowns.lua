@@ -452,13 +452,18 @@ FF.Init("Cooldowns", function()
             return
         end
         local status = d.left > 0 and (" (ready in " .. FF.Clock(d.left) .. ")") or ""
+        -- the global SendChatMessage is only a deprecation fallback on Forever
+        local send = (C_ChatInfo and C_ChatInfo.SendChatMessage) or SendChatMessage
+        if not send then
+            return
+        end
         if IsShiftKeyDown() then
             if IsInGroup() then
                 local channel = IsInRaid() and "RAID" or "PARTY"
-                pcall(SendChatMessage, ("%s: %s please%s"):format(d.who, d.spell, status), channel)
+                pcall(send, ("%s: %s please%s"):format(d.who, d.spell, status), channel)
             end
         else
-            pcall(SendChatMessage, ("%s please%s"):format(d.spell, status), "WHISPER", nil, d.who)
+            pcall(send, ("%s please%s"):format(d.spell, status), "WHISPER", nil, d.who)
         end
     end
 
