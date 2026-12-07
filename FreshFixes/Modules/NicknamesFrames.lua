@@ -38,11 +38,20 @@ local function hookGrid2()
     function status:UNIT_NAME_UPDATE(_, unit)
         self:UpdateIndicators(unit)
     end
+    -- roster units only, like Grid2's own name status (older Grid2: any unit)
     function status:OnEnable()
-        self:RegisterEvent("UNIT_NAME_UPDATE")
+        if self.RegisterRosterUnitEvent then
+            self:RegisterRosterUnitEvent("UNIT_NAME_UPDATE")
+        else
+            self:RegisterEvent("UNIT_NAME_UPDATE")
+        end
     end
     function status:OnDisable()
-        self:UnregisterEvent("UNIT_NAME_UPDATE")
+        if self.UnregisterRosterUnitEvent then
+            self:UnregisterRosterUnitEvent("UNIT_NAME_UPDATE")
+        else
+            self:UnregisterEvent("UNIT_NAME_UPDATE")
+        end
     end
     Grid2.setupFunc[KEY] = function(baseKey, dbx)
         Grid2:RegisterStatus(status, { "text" }, baseKey, dbx)
@@ -87,9 +96,10 @@ FF.Init("Nicknames", function()
         return M.For(unit, "elvui") or UnitName(unit)
     end
 
+    -- a secret name (an enemy in combat) goes to ElvUI whole: no string work on it
     local function cut(s, n)
-        if not s then
-            return
+        if not s or not readable(s) then
+            return s
         end
         if string.utf8sub then
             return string.utf8sub(s, 1, n)
@@ -137,6 +147,7 @@ FF.Init("Nicknames", function()
         local oUF = ElvUF or (ElvUI and ElvUI[1] and ElvUI[1].oUF)
         if hooked.elvui and oUF and oUF.Tags and oUF.Tags.RefreshMethods then
             pcall(oUF.Tags.RefreshMethods, oUF.Tags, "ff:name")
+            pcall(oUF.Tags.RefreshMethods, oUF.Tags, "ff:target")
             for len in pairs(LENGTHS) do
                 pcall(oUF.Tags.RefreshMethods, oUF.Tags, "ff:name:" .. len)
             end
@@ -146,38 +157,66 @@ FF.Init("Nicknames", function()
     ---------------------------------------------------------------------------
     -- VuhDo
     ---------------------------------------------------------------------------
+    -- VuhDo writes a bar's name text in VUHDO_customizeText(button). Right
+    -- after it, swap the character's name in that text (class, tags, life and
+    -- aggro markers around it are kept). Names VuhDo cut short (Max chars)
+    -- or made secret are left alone.
+    local function swap(txt, old, new)
+        local s, e = txt:find(old, 1, true)
+        if s then
+            return txt:sub(1, s - 1) .. new .. txt:sub(e + 1)
+        end
+    end
+
+    local function nickVuhDoText(fs, real, full, nick)
+        local txt = fs and fs.GetText and fs:GetText()
+        if type(txt) ~= "string" or not readable(txt) or txt == "" then
+            return
+        end
+        local new = (full and swap(txt, full, nick)) or swap(txt, real, nick)
+        if new and new ~= txt then
+            fs:SetText(new)
+        end
+    end
+
     local function hookVuhDo()
-        if hooked.vuhdo or not VUHDO_getBarText then
+        if hooked.vuhdo or not (VUHDO_customizeText and VUHDO_getHealthBar and VUHDO_getBarText) then
             return
         end
         hooked.vuhdo = true
-        local done = {}
-        hooksecurefunc("VUHDO_getBarText", function(bar)
-            local textName = bar and bar.GetName and bar:GetName() and (bar:GetName() .. "TxPnlUnN")
-            local fs = textName and _G[textName]
-            if not fs or done[fs] then
+        hooksecurefunc("VUHDO_customizeText", function(button)
+            local unit = button and button.GetAttribute and button:GetAttribute("unit")
+            if VUHDO_getDisplayUnit then -- vehicles: VuhDo shows the pet unit
+                local ok, shown = pcall(VUHDO_getDisplayUnit, button)
+                unit = ok and shown or unit
+            end
+            local nick = type(unit) == "string" and M.For(unit, "vuhdo")
+            if not nick then
                 return
             end
-            done[fs] = true
-            local button = bar:GetParent()
-            hooksecurefunc(fs, "SetText", function(self, txt)
-                if self.ffSetting or not txt or not readable(txt) then
-                    return
-                end
-                local unit = button and button.GetAttribute and button:GetAttribute("unit")
-                local nick = unit and M.For(unit, "vuhdo")
-                if not nick then
-                    return
-                end
-                local real = UnitName(unit)
-                local new = real and txt:find(real, 1, true) and txt:gsub(real:gsub("%p", "%%%0"), nick, 1)
-                if new and new ~= txt then
-                    self.ffSetting = true
-                    self:SetText(new)
-                    self.ffSetting = nil
-                end
-            end)
+            local real, surname = UnitName(unit)
+            if type(real) ~= "string" or not readable(real) or real == "" then
+                return
+            end
+            -- "Name-Surname" when VuhDo's name suffix option is on
+            local sep = VUHDO_NAME_SUFFIX_SEPARATOR
+            local full = type(surname) == "string" and readable(surname) and surname ~= ""
+                and type(sep) == "string" and (real .. sep .. surname) or nil
+            local bar = VUHDO_getHealthBar(button, 1)
+            if not bar then
+                return
+            end
+            nickVuhDoText(VUHDO_getBarText(bar), real, full, nick)
+            if VUHDO_getBarTextSolo then
+                nickVuhDoText(VUHDO_getBarTextSolo(bar), real, full, nick)
+            end
         end)
+    end
+
+    local function refreshVuhDo()
+        if hooked.vuhdo and VUHDO_updateAllRaidBars then
+            pcall(VUHDO_updateAllRaidBars)
+        end
     end
 
     ---------------------------------------------------------------------------
@@ -214,9 +253,27 @@ FF.Init("Nicknames", function()
         end
     end
 
+    -- EUI only registers its "SurfaceNicknamesChanged" callback when the
+    -- MethodInternal add-on loads, so also run the name refreshers its
+    -- raid / unit frame modules give their nickname providers (module tables
+    -- are in EllesmereUI._ModuleNS; they only repaint the name text).
     local function refreshEllesmere()
         for _, fn in pairs(euiCallbacks) do
             pcall(fn)
+        end
+        local mods = EllesmereUI and type(EllesmereUI._ModuleNS) == "table" and EllesmereUI._ModuleNS
+        if not (hooked.ellesmere and mods) then
+            return
+        end
+        for _, ns in pairs(mods) do
+            if type(ns) == "table" then
+                if type(ns.RefreshAllNames) == "function" then
+                    pcall(ns.RefreshAllNames)
+                end
+                if type(ns.RefreshAllUnitNames) == "function" then
+                    pcall(ns.RefreshAllUnitNames)
+                end
+            end
         end
     end
 
@@ -237,10 +294,33 @@ FF.Init("Nicknames", function()
         end
     end
 
-    -- Called by Nicknames.lua whenever the map changes.
+    -- The list and the switches as one string, to tell a real change from a
+    -- roster update (the add-ons repaint names on roster changes themselves).
+    local lastSeen
+    local function signature()
+        local db = M.db or {}
+        local out = {}
+        for key, nick in pairs(db.map or {}) do
+            out[#out + 1] = key .. "=" .. nick
+        end
+        table.sort(out)
+        for _, k in ipairs({ "elvui", "grid2", "vuhdo", "ellesmere" }) do
+            out[#out + 1] = k .. tostring(db[k])
+        end
+        return table.concat(out, "\n")
+    end
+
+    -- Called by Nicknames.lua when the list or a setting may have changed.
     M.RefreshAddons = function()
+        hookAll() -- an integration switched on since login (EUI applies live)
+        local now = signature()
+        if now == lastSeen then
+            return
+        end
+        lastSeen = now
         refreshElvUI()
         refreshGrid2()
+        refreshVuhDo()
         refreshEllesmere()
     end
 
