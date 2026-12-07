@@ -19,110 +19,130 @@ FF.Init("Consumes", function()
         barSize = 36, barSeconds = 30, barLabel = false,
         barSpacing = 0, barActive = "hide", barMode = "check", barBorder = 0,
     })
-    db.extra = db.extra or {} -- [cat] = { ids = {[id]=true}, names = {[lower]=true} }
-    db.items = db.items or {} -- [cat] = { itemID, ... } extra items for the click bar
     db.specs = db.specs or {} -- [class] = spec key, or "auto" (talents)
+    -- Your own lists, made when you edit a template in settings:
+    -- [class][spec key] = { { t = line type, items = { itemID, ... }, buffs = { spellID or "name", ... } }, ... }
+    db.lists = db.lists or {}
+    db.migrated = db.migrated or {} -- [class] = true once the old custom fields were moved into lists
     local myClass = select(2, UnitClass("player"))
 
     ---------------------------------------------------------------------------
-    -- Consumables per class and spec. Source: the wowtbc.gg WoW Forever class
-    -- guides ("Best Consumables": best first, then the alternatives); IDs
-    -- checked on wowhead.com/forever.
-    -- To edit: add the item to ITEM, then put its name in a spec's slot. In a
-    -- slot ANY listed item counts (the click bar offers the first you carry).
-    -- Slot types: flask, elixir, food (any Well Fed counts), weapon, offhand
+    -- Known consumables: a group name, then { name, itemID, buff spell ID }
+    -- for each item in it (IDs checked on wowhead.com/forever). The settings
+    -- dropdowns offer these; any other item can still be added by ID.
+    ---------------------------------------------------------------------------
+    local KNOWN = {
+        "flask",
+        { "Flask of Natural Aggression", 274274, 1293741 },
+        { "Flask of Natural Precision", 274275, 1293742 },
+        { "Flask of Natural Swiftness", 274276, 1293743 },
+        { "Flask of the Titans", 13510, 17626 },
+        { "Flask of Supreme Power", 13512, 17628 },
+        { "Flask of Distilled Wisdom", 13511, 17627 },
+        "elixir",
+        { "Elixir of the Mongoose", 13452, 17538 },
+        { "Elixir of Ferocity", 250350, 1250985 },
+        { "Elixir of the Grizzly", 250351, 1250986 },
+        { "Elixir of Greater Agility", 9187, 11334 },
+        { "Elixir of Greater Strength", 9206, 11405 },
+        { "Juju Power", 12451, 16323 },
+        { "Elixir of the Phalanx", 250329, 1250920 },
+        { "Elixir of Greater Fortitude", 250335, 1250931 },
+        { "Greater Arcane Elixir", 13454, 17539 },
+        { "Arcane Elixir", 9155, 11390 },
+        { "Elixir of Shadow Power", 9264, 11474 },
+        { "Elixir of Fire Power", 6373, 7844 },
+        { "Elixir of Frost Power", 17708, 21920 },
+        { "Elixir of Nature Power", 250343, 1250972 },
+        { "Elixir of Holy Power", 21546, 1310077 },
+        { "Greater Mageblood Elixir", 250341, 1250948 },
+        { "Lesser Mageblood Elixir", 250340, 1250944 },
+        { "Elixir of the Owl", 250337, 1250940 },
+        { "Elixir of Sages", 250338, 1250941 },
+        { "Greater Cleric's Elixir", 250333, 1250926 },
+        { "Cleric's Elixir", 250332, 1250925 },
+        "food",
+        { "Smoked Desert Dumplings", 20452 },
+        { "Bear Bruscitti", 250070 },
+        { "Steaming Stag Steak", 250071 },
+        { "Poached Sunscale Salmon", 13932 },
+        { "Mightfish Steak", 13934 },
+        { "Grilled Squid", 13928 },
+        { "Hot Smoked Bass", 13929 },
+        { "Flank au Poivre", 250069 },
+        { "Swiftstrike Steak", 250072 },
+        { "Jungle Stew", 12212 },
+        { "Tender Wolf Steak", 18045 },
+        { "Dirge's Kickin' Chimaerok Chops", 21023 },
+        { "Savory Turtle Stew", 250068 },
+        { "Clam Linguine", 250081 },
+        { "Lobster Stew", 13933 },
+        { "Baked Salmon", 13935 },
+        { "Spotted Yellowtail", 6887 },
+        { "Nightfin Soup", 13931 },
+        { "Sage's Tea", 249870 },
+        { "Bat Hachee", 250067 },
+        { "Prehistoric Pulled Raptor", 250075 },
+        { "Soaring Pamplona", 250066 },
+        "weapon",
+        { "Elemental Sharpening Stone", 18262 },
+        { "Dense Sharpening Stone", 12404 },
+        { "Dense Weightstone", 12643 },
+        { "Brilliant Wizard Oil", 20749 },
+        { "Wizard Oil", 20750 },
+        { "Brilliant Mana Oil", 20748 },
+        { "Lesser Mana Oil", 20747 },
+        { "Shadow Oil", 3824 },
+        { "Scroll of Imbue Precision", 277502 },
+        { "Major Firestone", 13701 },
+        { "Major Spellstone", 13603 },
+        { "Instant Poison VI", 8928 },
+        { "Deadly Poison V", 20844 },
+        "potion",
+        { "Mighty Rage Potion", 13442 },
+        { "Major Frenzy Potion", 250943 },
+        { "Greater Stoneshield Potion", 13455 },
+        { "Major Spellblasting Potion", 250937 },
+        { "Major Mana Potion", 13444 },
+        { "Caustic Smog Potion", 250951 },
+        "other",
+        { "R.O.I.D.S.", 8410, 10667 },
+        { "Lung Juice Cocktail", 8411, 10668 },
+        { "Ground Scorpok Assay", 8412, 10669 },
+        { "Cerebral Cortex Compound", 8423, 10692 },
+        { "Juju Might", 12460, 16329 },
+        { "Winterfall Firewater", 12820, 17038 },
+        { "Distilled Firewater", 246948, 17038 },
+        { "Thistle Tea", 7676 },
+        { "Mana Ruby", 8008 },
+        { "Dark Rune", 20520 },
+        { "Demonic Rune", 12662 },
+    }
+    local ITEM, BYID, POOL = {}, {}, {} -- name -> itemID; itemID -> { name, spell }; group -> { itemID, ... }
+    do
+        local group
+        for _, e in ipairs(KNOWN) do
+            if type(e) == "string" then
+                group = e
+                POOL[group] = {}
+            else
+                ITEM[e[1]] = e[2]
+                BYID[e[2]] = { name = e[1], spell = e[3] }
+                table.insert(POOL[group], e[2])
+            end
+        end
+    end
+
+    ---------------------------------------------------------------------------
+    -- Templates: the suggested consumables per class and spec (best first,
+    -- then alternatives). A line is { type, item name, ... }; ANY item in a
+    -- line counts and the click bar offers the first one you carry. Settings
+    -- copy a template into db.lists when you edit it, so these stay intact.
+    -- Line types: flask, elixir, food (any Well Fed counts), weapon, offhand
     -- (only with an off-hand weapon), potion (carry one), buff (other buff),
     -- carry (other item to have in your bags).
     ---------------------------------------------------------------------------
-    local ITEM = { -- name = { itemID, buff spell ID }
-        -- Flasks
-        ["Flask of Natural Aggression"] = { 274274, 1293741 },
-        ["Flask of Natural Precision"] = { 274275, 1293742 },
-        ["Flask of Natural Swiftness"] = { 274276, 1293743 },
-        ["Flask of the Titans"] = { 13510, 17626 },
-        ["Flask of Supreme Power"] = { 13512, 17628 },
-        ["Flask of Distilled Wisdom"] = { 13511, 17627 },
-        -- Elixirs
-        ["Elixir of the Mongoose"] = { 13452, 17538 },
-        ["Elixir of Ferocity"] = { 250350, 1250985 },
-        ["Elixir of the Grizzly"] = { 250351, 1250986 },
-        ["Elixir of Greater Agility"] = { 9187, 11334 },
-        ["Elixir of Greater Strength"] = { 9206, 11405 },
-        ["Juju Power"] = { 12451, 16323 },
-        ["Elixir of the Phalanx"] = { 250329, 1250920 },
-        ["Elixir of Greater Fortitude"] = { 250335, 1250931 },
-        ["Greater Arcane Elixir"] = { 13454, 17539 },
-        ["Arcane Elixir"] = { 9155, 11390 },
-        ["Elixir of Shadow Power"] = { 9264, 11474 },
-        ["Elixir of Fire Power"] = { 6373, 7844 },
-        ["Elixir of Frost Power"] = { 17708, 21920 },
-        ["Elixir of Nature Power"] = { 250343, 1250972 },
-        ["Elixir of Holy Power"] = { 21546, 1310077 },
-        ["Greater Mageblood Elixir"] = { 250341, 1250948 },
-        ["Lesser Mageblood Elixir"] = { 250340, 1250944 },
-        ["Elixir of the Owl"] = { 250337, 1250940 },
-        ["Elixir of Sages"] = { 250338, 1250941 },
-        ["Greater Cleric's Elixir"] = { 250333, 1250926 },
-        ["Cleric's Elixir"] = { 250332, 1250925 },
-        -- Food
-        ["Smoked Desert Dumplings"] = { 20452 },
-        ["Bear Bruscitti"] = { 250070 },
-        ["Steaming Stag Steak"] = { 250071 },
-        ["Poached Sunscale Salmon"] = { 13932 },
-        ["Mightfish Steak"] = { 13934 },
-        ["Grilled Squid"] = { 13928 },
-        ["Hot Smoked Bass"] = { 13929 },
-        ["Flank au Poivre"] = { 250069 },
-        ["Swiftstrike Steak"] = { 250072 },
-        ["Jungle Stew"] = { 12212 },
-        ["Tender Wolf Steak"] = { 18045 },
-        ["Dirge's Kickin' Chimaerok Chops"] = { 21023 },
-        ["Savory Turtle Stew"] = { 250068 },
-        ["Clam Linguine"] = { 250081 },
-        ["Lobster Stew"] = { 13933 },
-        ["Baked Salmon"] = { 13935 },
-        ["Spotted Yellowtail"] = { 6887 },
-        ["Nightfin Soup"] = { 13931 },
-        ["Sage's Tea"] = { 249870 },
-        ["Bat Hachee"] = { 250067 },
-        ["Prehistoric Pulled Raptor"] = { 250075 },
-        ["Soaring Pamplona"] = { 250066 },
-        -- Weapon buffs
-        ["Elemental Sharpening Stone"] = { 18262 },
-        ["Dense Sharpening Stone"] = { 12404 },
-        ["Dense Weightstone"] = { 12643 },
-        ["Brilliant Wizard Oil"] = { 20749 },
-        ["Wizard Oil"] = { 20750 },
-        ["Brilliant Mana Oil"] = { 20748 },
-        ["Lesser Mana Oil"] = { 20747 },
-        ["Shadow Oil"] = { 3824 },
-        ["Scroll of Imbue Precision"] = { 277502 },
-        ["Major Firestone"] = { 13701 },
-        ["Major Spellstone"] = { 13603 },
-        ["Instant Poison VI"] = { 8928 },
-        ["Deadly Poison V"] = { 20844 },
-        -- Potions
-        ["Mighty Rage Potion"] = { 13442 },
-        ["Major Frenzy Potion"] = { 250943 },
-        ["Greater Stoneshield Potion"] = { 13455 },
-        ["Major Spellblasting Potion"] = { 250937 },
-        ["Major Mana Potion"] = { 13444 },
-        ["Caustic Smog Potion"] = { 250951 },
-        -- Other
-        ["R.O.I.D.S."] = { 8410, 10667 },
-        ["Lung Juice Cocktail"] = { 8411, 10668 },
-        ["Ground Scorpok Assay"] = { 8412, 10669 },
-        ["Cerebral Cortex Compound"] = { 8423, 10692 },
-        ["Juju Might"] = { 12460, 16329 },
-        ["Winterfall Firewater"] = { 12820, 17038 },
-        ["Distilled Firewater"] = { 246948, 17038 },
-        ["Thistle Tea"] = { 7676 },
-        ["Mana Ruby"] = { 8008 },
-        ["Dark Rune"] = { 20520 },
-        ["Demonic Rune"] = { 12662 },
-    }
-
-    -- Slots several specs share
+    -- Lines several specs share
     local S = {
         agi = { "elixir", "Elixir of the Mongoose", "Elixir of Ferocity" },
         str = { "elixir", "Juju Power", "Elixir of Greater Strength", "Elixir of Ferocity" },
@@ -316,48 +336,85 @@ FF.Init("Consumes", function()
     for _, c in ipairs(CATS) do
         CAT[c.key] = c
     end
-    -- slot type -> category, how it is checked, name (nil = its first item's name), bar caption
+    -- line type -> category, how it is checked, name (nil = its first item's name), bar caption,
+    -- settings title, dropdown groups, text when the line has no items (nil = it needs one)
     local TYPES = {
-        flask = { cat = "flask", kind = "buff", label = "Flask", short = "Flask" },
-        elixir = { cat = "elixir", kind = "buff", short = "Elixir" },
-        food = { cat = "food", kind = "food", label = "Food", short = "Food" },
-        weapon = { cat = "weapon", kind = "weapon", label = "Weapon buff", short = "Weapon" },
-        offhand = { cat = "weapon", kind = "offhand", label = "Off-hand buff", short = "Off-hand" },
-        potion = { cat = "potion", kind = "carry", short = "Potion" },
-        buff = { cat = "other", kind = "buff", short = "Buff" },
-        carry = { cat = "other", kind = "carry", short = "Item" },
+        flask = { cat = "flask", kind = "buff", label = "Flask", short = "Flask", title = "Flask",
+            pool = { "flask" }, any = "Any flask counts" },
+        elixir = { cat = "elixir", kind = "buff", short = "Elixir", title = "Elixir", pool = { "elixir" } },
+        food = { cat = "food", kind = "food", label = "Food", short = "Food", title = "Food (Well Fed)",
+            pool = { "food" }, any = "Any Well Fed buff counts" },
+        weapon = { cat = "weapon", kind = "weapon", label = "Weapon buff", short = "Weapon", title = "Main-hand weapon buff",
+            pool = { "weapon" }, any = "Any oil, stone or poison counts" },
+        offhand = { cat = "weapon", kind = "offhand", label = "Off-hand buff", short = "Off-hand", title = "Off-hand weapon buff",
+            pool = { "weapon" }, any = "Any oil, stone or poison counts" },
+        potion = { cat = "potion", kind = "carry", short = "Potion", title = "Potion (in your bags)", pool = { "potion" } },
+        buff = { cat = "other", kind = "buff", short = "Buff", title = "Other buff", pool = { "other" } },
+        carry = { cat = "other", kind = "carry", short = "Item", title = "Other item (in your bags)", pool = { "other", "potion" } },
     }
+    local TYPE_ORDER = { "flask", "elixir", "food", "weapon", "offhand", "potion", "buff", "carry" }
 
-    -- Spec definition -> slots { type, cat, kind, label, short, names = {item names},
-    -- items = {itemID}, spells = {[buffID]=true}, auraNames = {[lower]=true} }
-    local compiled = {}
-    local function compile(spec)
-        if compiled[spec] then
-            return compiled[spec]
-        end
+    -- Template -> list lines { t = type, items = { itemID, ... } }
+    local function templateLines(spec)
         local out = {}
         for _, def in ipairs(spec) do
-            local t = TYPES[def[1]]
-            local s = { type = def[1], cat = t.cat, kind = t.kind, label = t.label or def[2], short = t.short,
-                names = {}, items = {}, spells = {}, auraNames = {}, resolved = {} }
+            local l = { t = def[1], items = {} }
             for i = 2, #def do
-                local it = ITEM[def[i]]
-                if it then
-                    s.names[#s.names + 1] = def[i]
-                    s.items[#s.items + 1] = it[1]
-                    if it[2] then
-                        s.spells[it[2]] = true
-                    end
+                if ITEM[def[i]] then
+                    l.items[#l.items + 1] = ITEM[def[i]]
                 end
             end
-            out[#out + 1] = s
+            out[#out + 1] = l
         end
-        compiled[spec] = out
+        return out
+    end
+
+    -- Your own list for a spec (nil = you use its template)
+    local function userList(spec)
+        return db.lists[myClass] and db.lists[myClass][spec.key]
+    end
+
+    local function itemName(id)
+        return BYID[id] and BYID[id].name or C_Item.GetItemNameByID(id) or ("Item " .. id)
+    end
+
+    -- List lines -> slots { type, cat, kind, label, short, names = {item names}, items = {itemID},
+    -- spells = {[buffID]=true}, auraNames = {[lower]=true}, buffNames = {lower, ...} }
+    local compiled = {} -- [spec key] = slots; wiped when a list changes
+    local function compile(spec)
+        if compiled[spec.key] then
+            return compiled[spec.key]
+        end
+        local out = {}
+        for _, l in ipairs(userList(spec) or templateLines(spec)) do
+            local t = TYPES[l.t]
+            if t then
+                local s = { type = l.t, cat = t.cat, kind = t.kind, short = t.short,
+                    names = {}, items = {}, spells = {}, auraNames = {}, resolved = {}, buffNames = {} }
+                for _, id in ipairs(l.items or {}) do
+                    s.names[#s.names + 1] = itemName(id)
+                    s.items[#s.items + 1] = id
+                    if BYID[id] and BYID[id].spell then
+                        s.spells[BYID[id].spell] = true
+                    end
+                end
+                for _, b in ipairs(l.buffs or {}) do
+                    if type(b) == "number" then
+                        s.spells[b] = true
+                    else
+                        s.buffNames[#s.buffNames + 1] = tostring(b):lower()
+                    end
+                end
+                s.label = t.label or s.names[1] or t.short
+                out[#out + 1] = s
+            end
+        end
+        compiled[spec.key] = out
         return out
     end
 
     local HEALTHSTONE = { type = "healthstone", cat = "healthstone", kind = "carry", label = "Healthstone",
-        names = {}, items = HEALTHSTONES, spells = {}, auraNames = {}, resolved = {} }
+        names = {}, items = HEALTHSTONES, spells = {}, auraNames = {}, resolved = {}, buffNames = {} }
 
     -- Talent tab with the most points (0 = none / unknown)
     -- GetTalentTabInfo is only a deprecation fallback on Forever;
@@ -424,20 +481,6 @@ FF.Init("Consumes", function()
     end
     M.CurrentSpec = currentSpec
 
-    local function lookup(cat)
-        local ids, names = {}, {}
-        local x = db.extra[cat]
-        if x then
-            for id in pairs(x.ids or {}) do
-                ids[id] = true
-            end
-            for n in pairs(x.names or {}) do
-                names[#names + 1] = n
-            end
-        end
-        return ids, names
-    end
-
     local function itemCount(id)
         local n = C_Item.GetItemCount(id, false, false, false, false)
         return readable(n) and n or 0
@@ -456,23 +499,6 @@ FF.Init("Consumes", function()
         return id and select(6, C_Item.GetItemInfoInstant(id)) == 2
     end
 
-    -- Custom elixir buffs / items from settings form one extra elixir slot
-    -- (rebuilt when those settings change)
-    local customSlot, customDirty = nil, true
-    local function customElixir()
-        if customDirty then
-            customDirty = false
-            local ids, names = lookup("elixir")
-            if next(ids) == nil and #names == 0 and #(db.items.elixir or {}) == 0 then
-                customSlot = nil
-            else
-                customSlot = { type = "elixir", cat = "elixir", kind = "buff", label = "Elixir (custom)", short = "Elixir",
-                    names = {}, items = db.items.elixir or {}, spells = {}, auraNames = {}, resolved = {}, custom = true }
-            end
-        end
-        return customSlot
-    end
-
     -- Every slot of your spec that applies to your gear (regardless of settings)
     local function specSlots()
         local list = {}
@@ -480,10 +506,6 @@ FF.Init("Consumes", function()
             if (s.kind ~= "weapon" or hasWeapon(16)) and (s.kind ~= "offhand" or hasWeapon(17)) then
                 list[#list + 1] = s
             end
-        end
-        local c = customElixir()
-        if c then
-            list[#list + 1] = c
         end
         return list
     end
@@ -523,7 +545,7 @@ FF.Init("Consumes", function()
     end
 
     -- auras = { { id, name (lower), icon, left (seconds or nil) } }
-    local function buffState(s, auras, minLeft, extraIds, extraNames)
+    local function buffState(s, auras, minLeft)
         local state
         for _, a in ipairs(auras) do
             local hit = s.spells[a.id] or s.auraNames[a.name]
@@ -533,12 +555,9 @@ FF.Init("Consumes", function()
             if not hit and s.type == "flask" then
                 hit = a.name:find("flask", 1, true)
             end
-            if not hit and extraIds then
-                hit = extraIds[a.id]
-                for _, n in ipairs(extraNames) do
-                    if not hit and a.name:find(n, 1, true) then
-                        hit = true
-                    end
+            for _, n in ipairs(s.buffNames) do -- buff names added by hand (part of the name is enough)
+                if not hit and a.name:find(n, 1, true) then
+                    hit = true
                 end
             end
             if hit then
@@ -595,9 +614,6 @@ FF.Init("Consumes", function()
             local _
             mh, mhExpires, _, _, oh, ohExpires = GetWeaponEnchantInfo()
         end
-        local flaskIds, flaskNames = lookup("flask")
-        local foodIds, foodNames = lookup("food")
-        local elixirIds, elixirNames = lookup("elixir")
         local states = {}
         local slots = specSlots()
         slots[#slots + 1] = HEALTHSTONE
@@ -607,15 +623,7 @@ FF.Init("Consumes", function()
                 if s.kind == "buff" then
                     resolve(s) -- not food: its item spell is the eating aura, not Well Fed
                 end
-                if s.type == "flask" then
-                    st = buffState(s, auras, minLeft, flaskIds, flaskNames)
-                elseif s.kind == "food" then
-                    st = buffState(s, auras, minLeft, foodIds, foodNames)
-                elseif s.custom then
-                    st = buffState(s, auras, minLeft, elixirIds, elixirNames)
-                else
-                    st = buffState(s, auras, minLeft)
-                end
+                st = buffState(s, auras, minLeft)
             elseif s.kind == "weapon" or s.kind == "offhand" then
                 local has, expires = mh, mhExpires
                 if s.kind == "offhand" then
@@ -625,11 +633,6 @@ FF.Init("Consumes", function()
                     st = (readable(expires) and expires and expires / 1000 < minLeft) and "exp" or "ok"
                 end
             else -- carry
-                for _, id in ipairs(db.items[s.cat] or {}) do
-                    if itemCount(id) > 0 then
-                        st = "ok"
-                    end
-                end
                 for _, id in ipairs(s.items) do
                     if itemCount(id) > 0 then
                         st = "ok"
@@ -720,18 +723,6 @@ FF.Init("Consumes", function()
     -- Click bar: one button per slot you need and carry an item for
     ---------------------------------------------------------------------------
     local bar
-    local function itemsFor(s)
-        local list = {}
-        if s.cat == "flask" or s.cat == "food" or s.cat == "weapon" then
-            for _, id in ipairs(db.items[s.cat] or {}) do
-                list[#list + 1] = id
-            end
-        end
-        for _, id in ipairs(s.items) do
-            list[#list + 1] = id
-        end
-        return list
-    end
 
     local function showBar(states)
         if not db.bar or InCombatLockdown() then
@@ -755,7 +746,7 @@ FF.Init("Consumes", function()
         for _, s in ipairs(wanted()) do
             local need = states[s] ~= "ok"
             if s.kind ~= "carry" and (need or db.barActive == "grey") then
-                for _, id in ipairs(itemsFor(s)) do
+                for _, id in ipairs(s.items) do
                     if itemCount(id) > 0 then
                         n = n + 1
                         local b = bar.buttons[n]
@@ -1085,91 +1076,368 @@ FF.Init("Consumes", function()
         end
     end)
 
-    -- "a, b, 123" <-> { ids = {[123]=true}, names = {["a"]=true} }
-    local function extraGet(cat)
-        local x, out = db.extra[cat], {}
-        if x then
-            for id in pairs(x.ids or {}) do
-                out[#out + 1] = tostring(id)
+    ---------------------------------------------------------------------------
+    -- Your list: a copy of the template, made the first time you edit it
+    ---------------------------------------------------------------------------
+    local function has(list, v)
+        for _, x in ipairs(list) do
+            if x == v then
+                return true
             end
-            for n in pairs(x.names or {}) do
+        end
+        return false
+    end
+
+    local function drop(list, v)
+        for i = #(list or {}), 1, -1 do
+            if list[i] == v then
+                table.remove(list, i)
+            end
+        end
+    end
+
+    local function editList(spec)
+        db.lists[myClass] = db.lists[myClass] or {}
+        local list = db.lists[myClass][spec.key]
+        if not list then
+            list = templateLines(spec)
+            db.lists[myClass][spec.key] = list
+        end
+        return list
+    end
+
+    local function listChanged()
+        wipe(compiled)
+        M.RedrawBar()
+        FF.RebuildSettings("Consumes")
+    end
+
+    -- Older versions had free-text custom buffs (db.extra) and items (db.items)
+    -- that applied to every spec. Once per class, fold them into that class's
+    -- lists: flask/food/weapon items and buffs join the first line of that
+    -- type (items first, as they were tried first), custom elixirs become one
+    -- extra elixir line. The old fields are kept for your other classes.
+    if not db.migrated[myClass] then
+        local extra, items = db.extra or {}, db.items or {}
+        local function buffsOf(cat)
+            local out, x = {}, extra[cat]
+            for id in pairs(x and x.ids or {}) do
+                out[#out + 1] = id
+            end
+            for n in pairs(x and x.names or {}) do
                 out[#out + 1] = n
             end
+            return out
         end
-        table.sort(out)
-        return table.concat(out, ", ")
-    end
-    local function extraSet(cat, text)
-        local x = { ids = {}, names = {} }
-        for part in text:gmatch("[^,]+") do
-            part = part:match("^%s*(.-)%s*$")
-            if tonumber(part) then
-                x.ids[tonumber(part)] = true
-            elseif part ~= "" then
-                x.names[part:lower()] = true
+        local any = false
+        for _, cat in ipairs({ "flask", "elixir", "food", "weapon" }) do
+            if #(items[cat] or {}) > 0 or #buffsOf(cat) > 0 then
+                any = true
             end
         end
-        db.extra[cat] = x
-        customDirty = true
-    end
-    local function itemsGet(cat)
-        local out = {}
-        for _, id in ipairs(db.items[cat] or {}) do
-            out[#out + 1] = tostring(id)
+        if any then
+            db.lists[myClass] = db.lists[myClass] or {}
+            for _, spec in ipairs(SPECS[myClass] or { GENERIC }) do
+                local lines = userList(spec) or templateLines(spec)
+                local function lineOf(t)
+                    for _, l in ipairs(lines) do
+                        if l.t == t then
+                            return l
+                        end
+                    end
+                    local l = { t = t, items = {} }
+                    lines[#lines + 1] = l
+                    return l
+                end
+                for _, t in ipairs({ "flask", "food", "weapon" }) do
+                    local ids, buffs = items[t] or {}, buffsOf(t)
+                    if #ids > 0 or #buffs > 0 then
+                        local l = lineOf(t)
+                        for i = #ids, 1, -1 do
+                            if not has(l.items, ids[i]) then
+                                table.insert(l.items, 1, ids[i])
+                            end
+                        end
+                        if #buffs > 0 then
+                            l.buffs = l.buffs or {}
+                            for _, b in ipairs(buffs) do
+                                l.buffs[#l.buffs + 1] = b
+                            end
+                        end
+                    end
+                end
+                local eIds, eBuffs = items.elixir or {}, buffsOf("elixir")
+                if #eIds > 0 or #eBuffs > 0 then
+                    local l = { t = "elixir", items = {}, buffs = eBuffs }
+                    for _, id in ipairs(eIds) do
+                        l.items[#l.items + 1] = id
+                    end
+                    lines[#lines + 1] = l
+                end
+                db.lists[myClass][spec.key] = lines
+            end
         end
-        return table.concat(out, ", ")
+        db.migrated[myClass] = true
     end
-    local function itemsSet(cat, text)
-        local list = {}
-        for id in text:gmatch("%d+") do
-            list[#list + 1] = tonumber(id)
+
+    ---------------------------------------------------------------------------
+    -- Settings
+    ---------------------------------------------------------------------------
+    local C = FF.C
+    local function muted(text)
+        return FF.Hex(C.muted) .. text .. "|r"
+    end
+
+    local function iconText(icon, text)
+        return ("|T%s:14:14:0:0:64:64:5:59:5:59|t %s"):format(tostring(icon or 134400), text)
+    end
+
+    local function spellName(id)
+        return C_Spell and C_Spell.GetSpellName and C_Spell.GetSpellName(id)
+    end
+
+    -- Dropdown of the known consumables a line type can hold (minus those it has)
+    local function pickItem(owner, t, have, withAny, onPick)
+        local opts = {}
+        if withAny and TYPES[t].any then
+            opts[1] = { 0, muted(TYPES[t].any) }
         end
-        db.items[cat] = list
-        customDirty = true
+        for _, g in ipairs(TYPES[t].pool) do
+            for _, id in ipairs(POOL[g]) do
+                if not has(have, id) then
+                    opts[#opts + 1] = { id, iconText(C_Item.GetItemIconByID(id), itemName(id)) }
+                end
+            end
+        end
+        if #opts == 0 then
+            FF.print("Every known " .. TYPES[t].title:lower() .. " is already in this line. Add others by ID below.")
+            return
+        end
+        FF.UI.OpenMenu(owner, opts, onPick)
+    end
+
+    local function addLine(owner, spec)
+        local opts = {}
+        for _, t in ipairs(TYPE_ORDER) do
+            opts[#opts + 1] = { t, TYPES[t].title }
+        end
+        FF.UI.OpenMenu(owner, opts, function(t)
+            pickItem(owner, t, {}, true, function(id)
+                local list = editList(spec)
+                list[#list + 1] = { t = t, items = id ~= 0 and { id } or {} }
+                listChanged()
+            end)
+        end)
+    end
+
+    -- What a line entry tracks, e.g. "item 13452 · buff 17538"
+    local function tracks(t, id)
+        local kind = TYPES[t].kind
+        if kind == "food" then
+            return ("item %d · any Well Fed"):format(id)
+        elseif kind == "weapon" or kind == "offhand" then
+            return ("item %d · weapon enchant"):format(id)
+        elseif kind == "carry" then
+            return ("item %d · in your bags"):format(id)
+        end
+        local spell = BYID[id] and BYID[id].spell
+        return spell and ("item %d · buff %d"):format(id, spell) or ("item %d · buff read from the item"):format(id)
+    end
+
+    local CHECK_LABEL = { flask = "Flask", elixir = "Elixirs", food = "Food", weapon = "Weapon buffs",
+        potion = "Potions", other = "Other buffs and items" }
+
+    -- One line of the list: its type, then each consumable it accepts
+    local function lineBlock(L, spec, i, l)
+        local t = TYPES[l.t]
+        local entries = {}
+        for _, id in ipairs(l.items or {}) do
+            entries[#entries + 1] = { item = id }
+        end
+        for _, b in ipairs(l.buffs or {}) do
+            entries[#entries + 1] = { buff = b }
+        end
+        local rows = math.max(1, #entries)
+        L:Custom(26 + rows * 20 + 8, function(f)
+            local box = CreateFrame("Frame", nil, f)
+            box:SetPoint("TOPLEFT", 12, -2)
+            box:SetPoint("BOTTOMRIGHT", -12, 4)
+            FF.Skin(box, "row")
+            local head = FF.Text(box, "small")
+            head:SetPoint("TOPLEFT", 8, -8)
+            head:SetText(("%d.  %s"):format(i, t.title:upper()))
+            head:SetTextColor(C.accent[1], C.accent[2], C.accent[3])
+            if not db[t.cat] then
+                local off = FF.Text(box, "small")
+                off:SetPoint("LEFT", head, "RIGHT", 8, 0)
+                off:SetText(muted(('not checked - "%s" is off under What to check'):format(CHECK_LABEL[t.cat])))
+            end
+            local x = FF.UI.CloseButton(box, function()
+                table.remove(editList(spec), i)
+                listChanged()
+            end)
+            x:SetPoint("TOPRIGHT", -2, -2)
+            x:SetScript("OnEnter", function(self)
+                self.text:SetTextColor(C.bad[1], C.bad[2], C.bad[3])
+                FF.Tip(self, "Remove this line")
+            end)
+            x:SetScript("OnLeave", function(self)
+                self.text:SetTextColor(C.muted[1], C.muted[2], C.muted[3])
+                FF.HideTip()
+            end)
+            local add = FF.UI.Button(box, "+ Alternative", 100, 18, function(self)
+                pickItem(self, l.t, l.items or {}, false, function(id)
+                    local line = editList(spec)[i]
+                    line.items = line.items or {}
+                    line.items[#line.items + 1] = id
+                    listChanged()
+                end)
+            end, "Add another " .. t.title:lower() .. " this line accepts (any one counts)")
+            add:SetPoint("TOPRIGHT", x, "TOPLEFT", -4, -1)
+            if #entries == 0 then
+                local none = FF.Text(box)
+                none:SetPoint("TOPLEFT", 12, -28)
+                none:SetText(muted(t.any or "Nothing picked - add an alternative"))
+            end
+            for j, e in ipairs(entries) do
+                local y = -26 - (j - 1) * 20
+                local text = FF.Text(box)
+                text:SetPoint("TOPLEFT", 12, y - 2)
+                text:SetPoint("RIGHT", box, "RIGHT", -28, 0)
+                text:SetJustifyH("LEFT")
+                text:SetWordWrap(false)
+                if e.item then
+                    text:SetText(iconText(C_Item.GetItemIconByID(e.item), itemName(e.item)) .. "   " .. muted(tracks(l.t, e.item)))
+                elseif type(e.buff) == "number" then
+                    local icon = C_Spell and C_Spell.GetSpellTexture and C_Spell.GetSpellTexture(e.buff)
+                    text:SetText(iconText(icon or 136243, spellName(e.buff) or ("Buff " .. e.buff)) .. "   " .. muted(("buff %d"):format(e.buff)))
+                else
+                    text:SetText(iconText(136243, ('Buff named "%s"'):format(tostring(e.buff))) .. "   " .. muted("buff name"))
+                end
+                local rm = FF.UI.CloseButton(box, function()
+                    local line = editList(spec)[i]
+                    if e.item then
+                        drop(line.items, e.item)
+                    else
+                        drop(line.buffs, e.buff)
+                    end
+                    -- a line that needs an item is gone with its last one
+                    if not t.any and #(line.items or {}) == 0 and #(line.buffs or {}) == 0 then
+                        table.remove(editList(spec), i)
+                    end
+                    listChanged()
+                end)
+                rm:SetSize(18, 18)
+                rm:SetPoint("TOPRIGHT", -3, y + 1)
+            end
+        end)
     end
 
     local function specOptions()
         local auto = detectSpec()
         local opts = { { "auto", "Auto (talents): " .. (auto and auto.name or "?") } }
         for _, p in ipairs(SPECS[myClass] or {}) do
-            opts[#opts + 1] = { p.key, p.name .. " - " .. p.role }
+            opts[#opts + 1] = { p.key, p.name .. " - " .. p.role .. (userList(p) and "  (edited)" or "") }
         end
         return opts
     end
 
-    -- "Flask: A / B" per slot of the spec in use
-    local function specSummary()
-        local lines = {}
-        for _, s in ipairs(compile(currentSpec())) do
-            local names = #s.names > 0 and table.concat(s.names, " / ") or "any"
-            lines[#lines + 1] = (s.label == s.names[1] and s.short or s.label) .. ": " .. names
-        end
-        return table.concat(lines, "\n")
-    end
-
     FF.Settings("Consumes", function(L)
-        L:Header("Your spec")
+        local spec = currentSpec()
+        L:Header("Your consumables")
+        L:Desc("Pick the spec you play: its suggested list (the template) appears below. Edit it freely - remove lines, add lines, or change which consumables a line accepts. Edits are saved as your own list for this class and spec; the template stays as it is.")
         if SPECS[myClass] then
             if not db.specs[myClass] then
                 db.specs[myClass] = "auto"
             end
             L:Select("Consumes for", db.specs, myClass, specOptions, {
+                width = 220,
                 tip = "Which list to check. Auto uses the talent tree you have the most points in (feral druids: tank in bear form or with the tank role)",
                 onChange = function()
                     M.RedrawBar()
                     FF.RebuildSettings("Consumes")
                 end })
         end
-        L:Desc(("%s (wowtbc.gg). Any item in a line counts:\n%s"):format(currentSpec().name, specSummary()))
+        local mine = userList(spec)
+        L:Desc(mine
+            and ("Showing |cffffffffyour own %s list|r (edited from the template). Reset it to go back to the suggested one."):format(spec.name)
+            or ("Showing the |cffffffff%s template|r. Change anything to make it your own list."):format(spec.name))
+        L:Desc("Each line is one thing to have; any one consumable in a line counts. The click bar offers the first one in the line you carry.")
+        local lines = mine or templateLines(spec)
+        for i, l in ipairs(lines) do
+            if TYPES[l.t] then
+                lineBlock(L, spec, i, l)
+            end
+        end
+        if #lines == 0 then
+            L:Desc("The list is empty - add a line.")
+        end
+        L:Buttons({
+            { "Add line", function(self) addLine(self, spec) end, "Pick the type (flask, elixir, food...), then the consumable" },
+            { "Reset to template", function()
+                if db.lists[myClass] and db.lists[myClass][spec.key] then
+                    db.lists[myClass][spec.key] = nil
+                    listChanged()
+                end
+            end, "Throw away your edits for this spec and use the suggested list again" },
+        })
+
+        L:Header("Add by ID (advanced)")
+        L:Desc("Only for a consumable the dropdowns above don't offer. Find IDs on wowhead.com/forever, or use 'List my buffs + IDs' to print the buffs you have on now.")
+        local add = { id = "", kind = "item", line = "new:elixir" }
+        L:Input("Item or spell ID", add, "id", { width = 100 })
+        L:Select("It is", add, "kind", { { "item", "An item" }, { "buff", "A buff (spell ID)" } }, { width = 220,
+            tip = "Item: you use or carry it (it also shows on the click bar). Buff: the line counts as done while you have this buff" })
+        L:Select("Add to", add, "line", function()
+            local opts = {}
+            for i, l in ipairs(userList(spec) or templateLines(spec)) do
+                if TYPES[l.t] then
+                    opts[#opts + 1] = { i, ("Line %d: %s"):format(i, TYPES[l.t].title) }
+                end
+            end
+            for _, t in ipairs(TYPE_ORDER) do
+                opts[#opts + 1] = { "new:" .. t, "New line: " .. TYPES[t].title }
+            end
+            return opts
+        end, { width = 220 })
+        L:Buttons({
+            { "Add", function()
+                local id = tonumber(add.id)
+                if not id or id <= 0 then
+                    FF.print("Type an item or spell ID (a number) first.")
+                    return
+                end
+                local list = editList(spec)
+                local line = type(add.line) == "number" and list[add.line]
+                if not line then
+                    line = { t = tostring(add.line):match("^new:(%a+)$") or "elixir", items = {} }
+                    list[#list + 1] = line
+                end
+                if add.kind == "buff" then
+                    line.buffs = line.buffs or {}
+                    if not has(line.buffs, id) then
+                        line.buffs[#line.buffs + 1] = id
+                    end
+                else
+                    line.items = line.items or {}
+                    if not has(line.items, id) then
+                        line.items[#line.items + 1] = id
+                    end
+                end
+                listChanged()
+            end },
+            { "List my buffs + IDs", function() FF.Run("cons buffs") end, "Prints every buff you have now with its spell ID" },
+        })
 
         L:Header("What to check")
-        L:Toggle("Flask", db, "flask")
-        L:Toggle("Elixirs", db, "elixir")
-        L:Toggle("Food (Well Fed)", db, "food")
-        L:Toggle("Weapon oil / stone / poison", db, "weapon")
-        L:Toggle("Potions in your bags", db, "potion")
-        L:Toggle("Other buffs and items", db, "other", { tip = "R.O.I.D.S., Juju Might, Cerebral Cortex Compound, runes, Mana Ruby, Thistle Tea - whatever your spec lists" })
-        L:Toggle("Healthstone (if a warlock is here)", db, "healthstone")
+        L:Desc("Turn whole categories on or off for every list. The letter is the column in the raid check window.")
+        L:Toggle("Flask  (F)", db, "flask")
+        L:Toggle("Elixirs  (E)", db, "elixir")
+        L:Toggle("Food  (D)", db, "food", { tip = "Any Well Fed buff counts" })
+        L:Toggle("Weapon buffs  (W)", db, "weapon", { tip = "Oil, sharpening stone or poison on your weapons" })
+        L:Toggle("Potions  (P)", db, "potion", { tip = "Having one in your bags" })
+        L:Toggle("Other buffs and items  (O)", db, "other", { tip = "Lines of type 'Other buff' and 'Other item' - R.O.I.D.S., Juju Might, runes, Mana Ruby, Thistle Tea..." })
+        L:Toggle("Healthstone  (H)", db, "healthstone", { tip = "Only when a warlock is in the group" })
         L:Toggle("Missing raid buffs", db, "raidBuffs", { tip = "Intellect, Stamina, Mark of the Wild, Battle Shout - when someone in the group can cast it" })
         L:Toggle("Durability", db, "durability")
         L:Slider("Low durability below", db, "minDurability", 5, 90, 5, { dep = function() return db.durability end,
@@ -1186,7 +1454,6 @@ FF.Init("Consumes", function()
         L:Buttons({
             { "Check now", function() FF.Run("cons") end },
             { "Raid check", function() M.RaidCheck() end, "Ask everyone to report and list who is missing what" },
-            { "List my buffs + IDs", function() FF.Run("cons buffs") end },
         })
 
         L:Header("Alerts")
@@ -1210,21 +1477,6 @@ FF.Init("Consumes", function()
         L:Slider("Icon border", db, "barBorder", 0, 3, 1, { dep = onBar, onChange = redraw, fmt = function(v) return v .. " px" end })
         L:Toggle("Show type above each icon", db, "barLabel", { dep = onBar, onChange = redraw })
         L:Toggle("Show tooltips", db, "barTips", { dep = onBar })
-
-        L:Header("Custom buffs and items")
-        L:Desc("Forever may use different IDs than Classic. Add buff names or spell IDs (comma separated); 'List my buffs' prints yours. Items are item IDs for the click bar, tried first. Custom elixirs are checked as one extra elixir.")
-        for _, cat in ipairs({ "flask", "elixir", "food" }) do
-            L:Input(cat:sub(1, 1):upper() .. cat:sub(2) .. " buffs", db, "_x" .. cat, {
-                get = function() return extraGet(cat) end,
-                set = function(v) extraSet(cat, v) end,
-            })
-        end
-        for _, cat in ipairs({ "flask", "elixir", "food", "weapon" }) do
-            L:Input(cat:sub(1, 1):upper() .. cat:sub(2) .. " items", db, "_i" .. cat, {
-                get = function() return itemsGet(cat) end,
-                set = function(v) itemsSet(cat, v) end,
-            })
-        end
     end)
 
     FF.Command("cons", function(rest)
