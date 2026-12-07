@@ -67,6 +67,7 @@ FF.Init("Cooldowns", function()
         { "Fear Ward", 180, 6346 }, { "Shield Wall", 900, 871 }, { "Last Stand", 180, 12975 }, { "Retaliation", 900, 20230 },
         { "Recklessness", 1800, 1719 }, { "Challenging Shout", 600, 1161 }, { "Challenging Roar", 600, 5209 },
         { "Divine Shield", 300, 642 }, { "Ice Block", 300, 11958 }, { "Evocation", 480, 12051 },
+        { "Tranquilizing Shot", 20, 19801 },
         -- Totems (wowhead.com/forever): Mana Tide 16190/17354/17359 (13 s, 5 min
         -- cd, above); Grounding 8177 (45 s, 15 s cd). No cooldown, 5 min totems
         -- (the number here is how long they last): Tremor 8143, Poison
@@ -98,6 +99,18 @@ FF.Init("Cooldowns", function()
             end
         end
         db.totemSeed = true
+    end
+    -- Default bar list: raid cooldowns everyone plans around are on; personal
+    -- cooldowns, short ones and situational totems start off (once; your own
+    -- ticks stick afterwards)
+    if not db.offSeed then
+        for _, n in ipairs({ "Reincarnation", "Contingency Plan", "Divine Grace", "Last Stand", "Retaliation",
+            "Recklessness", "Divine Shield", "Ice Block", "Evocation", "Tranquilizing Shot" }) do
+            if db.off[n] == nil then
+                db.off[n] = true
+            end
+        end
+        db.offSeed = true
     end
     db.extraIds = db.extraIds or {} -- [spell name] = spell ID for spells you added by ID
 
@@ -1496,6 +1509,11 @@ FF.Init("Cooldowns", function()
     FF.On("FF_READY", applyRequest)
 
     FF.Settings("Cooldowns", function(L)
+        -- hovering a spell row shows the game's spell tooltip
+        local function spellTip(spell)
+            local id = IDS[spell] or db.extraIds[spell]
+            return id and { spell = id } or nil
+        end
         local function spellLabel(spell)
             return ("%s  (%s%s)"):format(spell, TOTEM_STATE[spell] and "totem, lasts " or "", FF.Clock(tracked[spell]))
         end
@@ -1557,7 +1575,8 @@ FF.Init("Cooldowns", function()
             tip = "Click a button: whisper the first player with it ready. Shift-click: ask for it in raid/party chat." })
         L:Desc("Spells with a button (separate from the bars' list below):")
         for _, spell in ipairs(order) do
-            L:Toggle(spellLabel(spell), db.btnSpells, spell, { dep = bon, onChange = M.Refresh, indent = 12 })
+            L:Toggle(spellLabel(spell), db.btnSpells, spell, { dep = bon, onChange = M.Refresh, indent = 12,
+                tip = spellTip(spell) })
         end
 
         L:Header("Requests")
@@ -1580,7 +1599,8 @@ FF.Init("Cooldowns", function()
         L:Header("Tracked spells")
         L:Desc("Fresh Fixes, oRA3 and MRT users report their own cooldowns; anyone else shows up once you see them cast (when the game doesn't hide it; base cooldown). Utility totems show whether each shaman has one down and how long it has left. Turn off spells you don't care about.")
         for _, spell in ipairs(order) do
-            L:Toggle(spellLabel(spell), db.off, spell, { invert = true, onChange = M.Refresh, indent = 12 })
+            L:Toggle(spellLabel(spell), db.off, spell, { invert = true, onChange = M.Refresh, indent = 12,
+                tip = spellTip(spell) })
         end
 
         -- spells you added: one row each with an x to remove it

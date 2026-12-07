@@ -16,7 +16,7 @@ FF.Init("Consumes", function()
         minMinutes = 5, minDurability = 30,
         raidWarning = false, sound = false, soundKit = "RAID_WARNING",
         barSize = 36, barSeconds = 30, barLabel = false,
-        barSpacing = 0, barActive = "hide", barMode = "check", barBorder = 0, barLocked = true,
+        barSpacing = 0, barActive = "hide", barMode = "always", barBorder = 0, barLocked = true,
     })
     db.specs = db.specs or {} -- [class] = spec key, or "auto" (talents)
     -- Your own lists, made when you edit a template in settings:

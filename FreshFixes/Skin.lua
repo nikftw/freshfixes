@@ -240,13 +240,24 @@ function FF.HideTip()
     end
 end
 
+-- ffTip: text, or { spell = spellID } for the game's own spell tooltip
 local function tipEnter(self)
-    if self.ffTip then
-        FF.Tip(self, self.ffTip)
+    local t = self.ffTip
+    if type(t) == "table" then
+        if t.spell then
+            GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
+            GameTooltip:SetSpellByID(t.spell)
+            GameTooltip:Show()
+        end
+    elseif t then
+        FF.Tip(self, t)
     end
 end
-local function tipLeave()
+local function tipLeave(self)
     FF.HideTip()
+    if self and GameTooltip:IsOwned(self) then
+        GameTooltip:Hide()
+    end
 end
 
 -- Button ---------------------------------------------------------------------
@@ -330,7 +341,7 @@ function UI.Toggle(parent, get, set, tip)
     end)
     t:SetScript("OnLeave", function(self)
         self:Refresh() -- restores the on/off border
-        tipLeave()
+        tipLeave(self)
     end)
     t:Refresh()
     return t
