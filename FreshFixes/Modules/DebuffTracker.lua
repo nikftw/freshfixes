@@ -2,43 +2,62 @@ local _, FF = ...
 local M = FF.Module("DebuffTracker")
 
 -- Target debuff tracker: grey missing, red weak/low-rank, green when the
--- preferred (first) debuff of a slot is up at full rank. Forever spell IDs.
+-- preferred debuff of a slot is up at full rank (and full stacks where that
+-- matters). Forever spell IDs.
+--
+-- In combat Forever hands addons no readable aura data for the target, so the
+-- icons are drawn by the client's own aura container (CustomAuraContainerTemplate):
+-- each icon gets aura slots that list spell IDs, and the client fills a slot
+-- with icon, stacks and time left while a matching debuff is on the target.
+-- Good/weak is decided by which slot lights up (best rank vs lower ranks); the
+-- addon itself never reads the auras. Matching by spell ID only works for
+-- harmful auras on enemies. The slot frames may not be touched while auras are
+-- secret, so their creation and restyling wait for the end of combat.
 FF.Init("DebuffTracker", function()
     local C, UI = FF.C, FF.UI
     local readable = FF.readable
 
-    -- families[] ordered strongest → weakest. Each family's ids[] are best rank first.
+    -- families[] of a slot; each family's ids[] are best rank first. The best
+    -- rank of a family is "good" unless the family is weak; stacks = the
+    -- applications the best rank needs to count as good.
     local BUILTIN = {
         {
-            key = "ffcor", label = "Faerie Fire / CoR",
+            key = "expose", label = "Sunder / Expose Armor",
+            icon = "Interface\\Icons\\Ability_Warrior_Sunder",
+            families = {
+                { ids = { 11597, 11596, 8380, 7405, 7386 }, stacks = 5 }, -- Sunder Armor
+                { ids = { 11198, 11197, 8650, 8649, 8647 } }, -- Expose Armor (Forever: equal to 5 Sunders)
+            },
+        },
+        {
+            key = "ff", label = "Faerie Fire",
             icon = "Interface\\Icons\\Spell_Nature_FaerieFire",
             families = {
                 { ids = { 9907, 9749, 778, 770 } }, -- Faerie Fire
-                { ids = { 11717, 7659, 7658, 704 } }, -- Curse of Recklessness
+                { ids = { 17392, 17391, 17390, 16857 } }, -- Faerie Fire (Feral)
             },
         },
         {
-            key = "expose", label = "Expose / Sunder",
-            icon = "Interface\\Icons\\Ability_Warrior_Sunder",
+            key = "cor", label = "Curse of Recklessness",
+            icon = "Interface\\Icons\\Spell_Shadow_UnholyStrength",
             families = {
-                { ids = { 11198, 11197, 8650, 8649, 8647 } }, -- Expose Armor
-                { ids = { 11597, 11596, 8380, 7405, 7386 } }, -- Sunder Armor
+                { ids = { 11717, 7659, 7658, 704 } },
             },
         },
         {
-            key = "demo", label = "Demo / Vindication",
+            key = "coe", label = "Curse of the Elements",
+            icon = "Interface\\Icons\\Spell_Shadow_ChillTouch",
+            families = {
+                { ids = { 1311680, 1311677, 1311676, 440892 } }, -- Forever ranks 4..1 (all magic schools)
+            },
+        },
+        {
+            key = "demo", label = "Demo Shout / Roar",
             icon = "Interface\\Icons\\Ability_Warrior_WarCry",
             families = {
                 { ids = { 11556, 11555, 11554, 6190, 1160 } }, -- Demoralizing Shout
                 { ids = { 9898, 9747, 9490, 1735, 99 } }, -- Demoralizing Roar
-                { ids = { 440667 } }, -- Vindication (Forever debuff)
-            },
-        },
-        {
-            key = "coe", label = "Curse of Elements",
-            icon = "Interface\\Icons\\Spell_Shadow_ChillTouch",
-            families = {
-                { ids = { 1311680 } }, -- Forever Curse of the Elements
+                { ids = { 440667 }, weak = true }, -- Vindication (Forever)
             },
         },
         {
@@ -56,10 +75,31 @@ FF.Init("DebuffTracker", function()
             },
         },
         {
+            key = "jol", label = "Judgement of Light",
+            icon = "Interface\\Icons\\Spell_Holy_HealingAura",
+            families = {
+                { ids = { 20346, 20345, 20344, 20185 } },
+            },
+        },
+        {
             key = "joc", label = "Judgement of the Crusader",
             icon = "Interface\\Icons\\Spell_Holy_HolySmite",
             families = {
                 { ids = { 20303, 20302, 20301, 20300, 20188, 21183 } },
+            },
+        },
+        {
+            key = "hm", label = "Hunter's Mark",
+            icon = "Interface\\Icons\\Ability_Hunter_SniperShot",
+            families = {
+                { ids = { 14325, 14324, 14323, 1130 } },
+            },
+        },
+        {
+            key = "nightfall", label = "Spell Vulnerability (Nightfall)",
+            icon = "Interface\\Icons\\Spell_Holy_ElunesGrace",
+            families = {
+                { ids = { 23605 } },
             },
         },
         {
@@ -86,7 +126,7 @@ FF.Init("DebuffTracker", function()
         },
     }
 
-    local OFF_BY_DEFAULT = { joc = true, is = true, ms = true, castslow = true }
+    local OFF_BY_DEFAULT = { jol = true, joc = true, hm = true, nightfall = true, is = true, ms = true, castslow = true }
     local db = FF.DB("debufftracker", {
         locked = true,
         showDuration = true,
@@ -104,9 +144,17 @@ FF.Init("DebuffTracker", function()
     local ZOOM = 0.1 -- 20% zoom → crop 10% each side
     local GAP = 2
     local win, icons, ticker
+    local container -- the client's aura container; nil → read auras ourselves (out of combat only)
+    local auraSlots = {} -- [auraSlotKey] = slot frame, or false where the client refused one
+    local slotOn = {} -- [auraSlotKey] = true while enabled
+    local styled = {} -- [slot frame] = style signature last applied
+    local pending = false -- slot work that has to wait for the end of combat
     local pendingCustom = { id = "" }
 
     local function iconPath(file)
+        if type(file) == "number" then
+            return file -- texture file ID from C_Spell.GetSpellTexture
+        end
         if type(file) ~= "string" or file == "" then
             return "Interface\\Icons\\INV_Misc_QuestionMark"
         end
@@ -121,31 +169,48 @@ FF.Init("DebuffTracker", function()
             return nil
         end
         local ok, info = pcall(C_Spell.GetSpellTexture, spellID)
-        if ok and info then
+        if ok and info and readable(info) then
             return info
-        end
-        local ok2, name, _, tex = pcall(GetSpellInfo, spellID)
-        if ok2 and tex then
-            return tex
         end
         return nil
     end
 
-    -- Build lookup: spellID -> { slotKey, familyIndex, rankIndex, best }
+    local function spellName(spellID)
+        local ok, name = pcall(C_Spell.GetSpellName, spellID)
+        if ok and readable(name) and type(name) == "string" and name ~= "" then
+            return name
+        end
+        return nil
+    end
+
+    -- Slot frames of the aura container deny addon access while auras are secret.
+    local function restricted()
+        if InCombatLockdown() then
+            return true
+        end
+        if not (C_Secrets and C_Secrets.ShouldAurasBeSecret) then
+            return false
+        end
+        local ok, secret = pcall(C_Secrets.ShouldAurasBeSecret)
+        return ok and secret == true
+    end
+
+    -- Build lookup for the fallback scan: spellID -> { key, family, rank, best, stacks }
     local idMap = {}
     local function rebuildMap()
         wipe(idMap)
         for _, slot in ipairs(BUILTIN) do
             for fi, fam in ipairs(slot.families) do
                 for ri, id in ipairs(fam.ids) do
-                    idMap[id] = { key = slot.key, family = fi, rank = ri, best = fi == 1 and ri == 1 }
+                    local best = ri == 1 and not fam.weak
+                    idMap[id] = { key = slot.key, family = fi, rank = ri, best = best, stacks = best and fam.stacks or nil }
                 end
             end
         end
-        for i, c in ipairs(db.custom) do
+        for _, c in ipairs(db.custom) do
             local id = tonumber(c.id)
             if id then
-                idMap[id] = { key = "custom:" .. i, family = 1, rank = 1, best = true, custom = i }
+                idMap[id] = { key = "c:" .. id, family = 1, rank = 1, best = true }
             end
         end
     end
@@ -158,18 +223,55 @@ FF.Init("DebuffTracker", function()
                 list[#list + 1] = slot
             end
         end
-        for i, c in ipairs(db.custom) do
-            if c.show ~= false and tonumber(c.id) then
-                local id = tonumber(c.id)
+        local seen = {}
+        for _, c in ipairs(db.custom) do
+            local id = tonumber(c.id)
+            if c.show ~= false and id and not seen[id] then
+                seen[id] = true
                 list[#list + 1] = {
-                    key = "custom:" .. i,
-                    label = tostring(id),
+                    key = "c:" .. id,
+                    label = spellName(id) or tostring(id),
                     icon = spellIcon(id) or "Interface\\Icons\\INV_Misc_QuestionMark",
                     families = { { ids = { id } } },
-                    custom = i,
+                    custom = true,
                 }
             end
         end
+        return list
+    end
+
+    -- Aura container layers of a slot, drawn bottom → top: weak ranks, best rank
+    -- still short of its stacks, good. A higher layer covers a lower one.
+    local function layersOf(slot)
+        if slot.layers then
+            return slot.layers
+        end
+        local good, weak, stack, stacks = {}, {}, {}, nil
+        for _, fam in ipairs(slot.families) do
+            for ri, id in ipairs(fam.ids) do
+                if ri == 1 and not fam.weak then
+                    if fam.stacks then
+                        stack[id] = true
+                        stacks = fam.stacks
+                    else
+                        good[id] = true
+                    end
+                else
+                    weak[id] = true
+                end
+            end
+        end
+        local list = {}
+        if next(weak) then
+            list[#list + 1] = { suffix = "w", ids = weak, kind = "weak", level = 1 }
+        end
+        if next(stack) then
+            list[#list + 1] = { suffix = "s", ids = stack, kind = "stack", stacks = stacks, level = 5 }
+        end
+        if next(good) then
+            list[#list + 1] = { suffix = "g", ids = good, kind = "good", level = 9 }
+        end
+        slot.layers = list
         return list
     end
 
@@ -183,21 +285,23 @@ FF.Init("DebuffTracker", function()
             if not a then
                 break
             end
-            local spellId, expires, icon, stacks, name = a.spellId, a.expirationTime, a.icon, a.applications, a.name
-            local meta = spellId and idMap[spellId]
+            local spellId = a.spellId
+            local meta = readable(spellId) and spellId and idMap[spellId]
             if meta then
+                local stacks = readable(a.applications) and a.applications or 0
+                local best = meta.best and (not meta.stacks or stacks >= meta.stacks)
                 local cur = found[meta.key]
-                -- Prefer stronger family, then better rank (lower index).
-                if not cur or meta.family < cur.family or (meta.family == cur.family and meta.rank < cur.rank) then
+                -- Prefer good over weak, then stronger family, then better rank.
+                if not cur or (best and not cur.best)
+                    or (best == cur.best and (meta.family < cur.family or (meta.family == cur.family and meta.rank < cur.rank))) then
                     found[meta.key] = {
                         spellId = spellId,
-                        expires = expires,
-                        icon = icon,
-                        best = meta.best,
+                        expires = readable(a.expirationTime) and a.expirationTime or nil,
+                        icon = readable(a.icon) and a.icon or nil,
+                        best = best,
                         family = meta.family,
                         rank = meta.rank,
-                        stacks = stacks or 0,
-                        name = name,
+                        stacks = stacks,
                     }
                 end
             end
@@ -217,6 +321,37 @@ FF.Init("DebuffTracker", function()
             return ("%dm"):format(math.floor(left / 60 + 0.5))
         end
         return tostring(math.floor(left + 0.5))
+    end
+
+    local function durSize()
+        return math.max(8, math.min(28, math.floor(tonumber(db.textSize) or 12)))
+    end
+
+    local function applyDurFont(fs, size)
+        size = size or durSize()
+        if not pcall(fs.SetFont, fs, FF.FONT, size, "OUTLINE") then
+            pcall(fs.SetFont, fs, "Fonts\\FRIZQT__.TTF", size, "OUTLINE")
+        end
+        fs:SetJustifyH("CENTER")
+        fs:SetJustifyV("MIDDLE")
+    end
+
+    -- Remaining time format the client writes into a slot: seconds, then minutes.
+    local durationFormatter
+    local function getDurationFormatter()
+        if durationFormatter == nil then
+            durationFormatter = false
+            pcall(function()
+                local f = C_StringUtil.CreateNumericRuleFormatter()
+                local down = Enum.NumericRuleFormatRounding.Down
+                f:SetBreakpoints({
+                    { threshold = 0, step = 1, format = "%d", rounding = down },
+                    { threshold = 60, format = "%dm", components = { { div = 60, step = 1, rounding = down } } },
+                })
+                durationFormatter = f
+            end)
+        end
+        return durationFormatter or nil
     end
 
     local function ensureWin()
@@ -252,20 +387,19 @@ FF.Init("DebuffTracker", function()
         win.title:Hide()
 
         icons = {}
+
+        local ok, c = pcall(CreateFrame, "AuraContainer", nil, win, "CustomAuraContainerTemplate")
+        if ok and c and c.AddAuraSlot and pcall(c.SetUnit, c, "target") then
+            container = c
+            c:SetAllPoints(win)
+            c:SetFrameLevel(win:GetFrameLevel() + 5)
+            pcall(c.SetEnabled, c, true)
+        end
         return win
     end
 
-    local function applyDurFont(fs)
-        local size = math.max(8, math.min(28, math.floor(tonumber(db.textSize) or 12)))
-        if not pcall(fs.SetFont, fs, FF.FONT, size, "OUTLINE") then
-            pcall(fs.SetFont, fs, "Fonts\\FRIZQT__.TTF", size, "OUTLINE")
-        end
-        fs:SetJustifyH("CENTER")
-        fs:SetJustifyV("MIDDLE")
-    end
-
-    local function iconBtn(i)
-        local b = icons[i]
+    local function iconBtn(key)
+        local b = icons[key]
         if b then
             return b
         end
@@ -290,8 +424,112 @@ FF.Init("DebuffTracker", function()
         b.dur:SetPoint("BOTTOMRIGHT", 0, 0)
         applyDurFont(b.dur)
         b:EnableMouse(false)
-        icons[i] = b
+        icons[key] = b
         return b
+    end
+
+    -- One-time setup of a client slot frame, run by the client when it makes it.
+    local function initSlot(f, layer, b, iconFile)
+        f:ClearAllPoints()
+        f:SetAllPoints(b)
+        f:SetFrameLevel(container:GetFrameLevel() + layer.level)
+        f.Icon = f:CreateTexture(nil, "ARTWORK")
+        f.Icon:SetAllPoints()
+        f.Icon:SetTexCoord(ZOOM, 1 - ZOOM, ZOOM, 1 - ZOOM)
+        f.tint = f:CreateTexture(nil, "OVERLAY")
+        f.tint:SetAllPoints()
+        if layer.kind == "good" then
+            f.tint:SetColorTexture(0.15, 0.9, 0.2, 0.35)
+        else
+            f.Icon:SetVertexColor(1, 0.35, 0.35, 1)
+            f.tint:SetColorTexture(0.9, 0.15, 0.1, 0.3)
+        end
+        pcall(f.SetIcon, f, f.Icon)
+        if layer.kind == "stack" then
+            -- The client shows this bar only at full stacks: a green copy of the
+            -- icon over the red one. Its fill is never drawn.
+            local bar = CreateFrame("StatusBar", nil, f)
+            bar:SetAllPoints()
+            bar:SetFrameLevel(f:GetFrameLevel() + 1)
+            bar.icon = bar:CreateTexture(nil, "ARTWORK")
+            bar.icon:SetAllPoints()
+            bar.icon:SetTexture(iconFile)
+            bar.icon:SetTexCoord(ZOOM, 1 - ZOOM, ZOOM, 1 - ZOOM)
+            bar.tint = bar:CreateTexture(nil, "OVERLAY")
+            bar.tint:SetAllPoints()
+            bar.tint:SetColorTexture(0.15, 0.9, 0.2, 0.35)
+            bar:Hide()
+            pcall(f.SetApplicationBar, f, bar, { minApplications = layer.stacks, maxApplications = layer.stacks })
+        end
+        local text = CreateFrame("Frame", nil, f)
+        text:SetAllPoints()
+        text:SetFrameLevel(f:GetFrameLevel() + 2)
+        f.Count = text:CreateFontString(nil, "OVERLAY")
+        f.Count:SetPoint("BOTTOMRIGHT", -1, 1)
+        applyDurFont(f.Count, 10)
+        pcall(f.SetApplicationCount, f, f.Count, {})
+        f.Timer = text:CreateFontString(nil, "OVERLAY")
+        f.Timer:SetPoint("TOPLEFT", 0, 0)
+        f.Timer:SetPoint("BOTTOMRIGHT", 0, 0)
+        applyDurFont(f.Timer)
+        local fmt = getDurationFormatter()
+        pcall(f.SetDurationText, f, f.Timer, fmt and { textFormatter = fmt } or {})
+        pcall(f.EnableMouse, f, false)
+    end
+
+    -- The client slot frame for one layer of a slot; made out of combat only.
+    local function auraSlot(akey, layer, b, slot)
+        local f = auraSlots[akey]
+        if f ~= nil then
+            return f or nil
+        end
+        if restricted() then
+            pending = true
+            return nil
+        end
+        local iconFile = iconPath(slot.icon)
+        local ok, frame = pcall(container.AddAuraSlot, container, akey, "HARMFUL", {
+            initializeFrame = function(fr)
+                pcall(initSlot, fr, layer, b, iconFile)
+            end,
+            candidateFilters = { includeSpellIDs = layer.ids },
+        })
+        auraSlots[akey] = ok and frame or false
+        return ok and frame or nil
+    end
+
+    local function setSlotOn(akey, on)
+        if (slotOn[akey] or false) ~= on and pcall(container.SetAuraSlotEnabled, container, akey, on) then
+            slotOn[akey] = on or nil
+        end
+    end
+
+    -- Fonts and duration visibility of a slot frame; waits for the end of combat.
+    local function styleSlot(f, size)
+        local sig = size .. ":" .. durSize() .. ":" .. tostring(db.showDuration)
+        if styled[f] == sig then
+            return
+        end
+        if restricted() then
+            pending = true
+            return
+        end
+        if pcall(function()
+            applyDurFont(f.Count, math.max(8, math.floor(size * 0.38)))
+            applyDurFont(f.Timer)
+            f.Timer:SetShown(db.showDuration and true or false)
+        end) then
+            styled[f] = sig
+        end
+    end
+
+    local function showMissing(b, slot)
+        b.state = nil
+        b.tex:SetTexture(iconPath(slot.icon))
+        b.tex:SetDesaturated(true)
+        b.tex:SetVertexColor(0.55, 0.55, 0.55, 1)
+        b.overlay:Hide()
+        b.dur:SetText("")
     end
 
     local function applyLock()
@@ -312,54 +550,72 @@ FF.Init("DebuffTracker", function()
 
     function M.Refresh()
         ensureWin()
-        applyLock()
+        pending = false
         local slots = activeSlots()
-        local found = scanTarget()
         local size = db.iconSize or 28
         local n = #slots
-        if n == 0 then
+        local used, usedAura = {}, {}
+        if n > 0 then
+            win:SetSize(n * size + math.max(0, n - 1) * GAP, size)
+            win:Show()
+        else
             win:Hide()
-            return
         end
-        win:SetSize(n * size + math.max(0, n - 1) * GAP, size)
-        win:Show()
+        local found = not container and scanTarget() or nil
 
-        for i = 1, math.max(n, #icons) do
-            local b = iconBtn(i)
-            local slot = slots[i]
-            if slot then
-                b:ClearAllPoints()
-                b:SetPoint("TOPLEFT", (i - 1) * (size + GAP), 0)
-                b:SetSize(size, size)
-                b:Show()
-                b.slot = slot
+        for i, slot in ipairs(slots) do
+            local b = iconBtn(slot.key)
+            used[slot.key] = true
+            b:ClearAllPoints()
+            b:SetPoint("TOPLEFT", (i - 1) * (size + GAP), 0)
+            b:SetSize(size, size)
+            b:Show()
+            b.slot = slot
+            b.tex:SetTexCoord(ZOOM, 1 - ZOOM, ZOOM, 1 - ZOOM)
+            applyDurFont(b.dur)
+            if container then
+                -- Our own icon only ever says "missing"; a lit client slot covers it.
+                showMissing(b, slot)
+                for _, layer in ipairs(layersOf(slot)) do
+                    local akey = slot.key .. ":" .. layer.suffix
+                    local f = auraSlot(akey, layer, b, slot)
+                    if f then
+                        usedAura[akey] = true
+                        setSlotOn(akey, true)
+                        styleSlot(f, size)
+                    end
+                end
+            else
                 local st = found[slot.key]
                 b.state = st
-                applyDurFont(b.dur)
-                local tex = (st and st.icon) or iconPath(slot.icon)
-                b.tex:SetTexture(tex)
-                b.tex:SetTexCoord(ZOOM, 1 - ZOOM, ZOOM, 1 - ZOOM)
                 if not st then
-                    b.tex:SetDesaturated(true)
-                    b.tex:SetVertexColor(0.55, 0.55, 0.55, 1)
-                    b.overlay:Hide()
-                    b.dur:SetText("")
-                elseif st.best then
-                    b.tex:SetDesaturated(false)
-                    b.tex:SetVertexColor(1, 1, 1, 1)
-                    b.overlay:SetColorTexture(0.15, 0.9, 0.2, 0.35)
-                    b.overlay:Show()
-                    b.dur:SetText(db.showDuration and durText(st.expires) or "")
+                    showMissing(b, slot)
                 else
+                    b.tex:SetTexture(st.icon or iconPath(slot.icon))
                     b.tex:SetDesaturated(false)
-                    b.tex:SetVertexColor(1, 0.35, 0.35, 1)
-                    b.overlay:SetColorTexture(0.9, 0.15, 0.1, 0.3)
+                    if st.best then
+                        b.tex:SetVertexColor(1, 1, 1, 1)
+                        b.overlay:SetColorTexture(0.15, 0.9, 0.2, 0.35)
+                    else
+                        b.tex:SetVertexColor(1, 0.35, 0.35, 1)
+                        b.overlay:SetColorTexture(0.9, 0.15, 0.1, 0.3)
+                    end
                     b.overlay:Show()
                     b.dur:SetText(db.showDuration and durText(st.expires) or "")
                 end
-            else
+            end
+        end
+        for key, b in pairs(icons) do
+            if not used[key] then
                 b.slot, b.state = nil, nil
                 b:Hide()
+            end
+        end
+        if container then
+            for akey in pairs(slotOn) do
+                if not usedAura[akey] then
+                    setSlotOn(akey, false)
+                end
             end
         end
     end
@@ -368,8 +624,8 @@ FF.Init("DebuffTracker", function()
         if not (win and win:IsShown() and db.showDuration and icons) then
             return
         end
-        for _, b in ipairs(icons) do
-            if b:IsShown() and b.state and b.state.best ~= nil then
+        for _, b in pairs(icons) do
+            if b:IsShown() and b.state then
                 b.dur:SetText(durText(b.state.expires))
             end
         end
@@ -394,7 +650,8 @@ FF.Init("DebuffTracker", function()
         ensureWin()
         applyLock()
         M.Refresh()
-        if db.showDuration then
+        -- The client counts down its own slots; only the fallback needs a ticker.
+        if db.showDuration and not container then
             startTicker()
         else
             stopTicker()
@@ -403,15 +660,30 @@ FF.Init("DebuffTracker", function()
 
     -- the game sends this frame only the target's aura changes
     local events = CreateFrame("Frame")
-    events:SetScript("OnEvent", function()
-        M.Refresh()
+    events:SetScript("OnEvent", function(_, event)
+        if event == "PLAYER_TARGET_CHANGED" and container then
+            -- Same unit token, new mob: the client needs a full refresh.
+            pcall(container.UpdateAllAuras, container)
+            if pending then
+                M.Refresh()
+            end
+        else
+            M.Refresh()
+        end
     end)
     FF.On("FF_READY", function()
-        events:RegisterEvent("PLAYER_TARGET_CHANGED")
-        events:RegisterUnitEvent("UNIT_AURA", "target")
         M.Apply()
+        events:RegisterEvent("PLAYER_TARGET_CHANGED")
+        if not container then
+            events:RegisterUnitEvent("UNIT_AURA", "target")
+        end
     end)
     FF.On("FF_ZONE", M.Apply)
+    FF.On("PLAYER_REGEN_ENABLED", function()
+        if pending then
+            M.Refresh()
+        end
+    end)
 
     FF.Command("debuffs", function(arg)
         arg = (arg or ""):lower()
@@ -431,7 +703,7 @@ FF.Init("DebuffTracker", function()
 
     FF.Settings("DebuffTracker", function(L)
         L:Header("Debuff Tracker")
-        L:Desc("Icons for core raid debuffs on your current target. Grey = missing, red = weaker/low rank, green = preferred debuff up.")
+        L:Desc("Icons for core raid debuffs on your enemy target. Grey = missing, red = lower rank or not yet 5 Sunders, green = full-strength debuff up. Works in combat: the game draws the lit icons itself. Changes made during combat apply when it ends.")
         L:Buttons({
             {
                 "Unlock / lock frame",
@@ -467,7 +739,7 @@ FF.Init("DebuffTracker", function()
         end
 
         L:Header("Custom debuffs")
-        L:Desc("Add a harmful spell by Forever spell ID.")
+        L:Desc("Add a harmful spell by Forever spell ID (every rank you want lit needs its own ID).")
         L:Input("Spell ID", pendingCustom, "id")
         L:Buttons({
             {
@@ -478,17 +750,28 @@ FF.Init("DebuffTracker", function()
                         FF.print("Enter a numeric spell ID")
                         return
                     end
+                    id = math.floor(id)
+                    if not spellName(id) then
+                        FF.print("No spell with ID " .. id .. " in this client")
+                        return
+                    end
+                    for _, c in ipairs(db.custom) do
+                        if tonumber(c.id) == id then
+                            FF.print("Spell " .. id .. " is already in the list")
+                            return
+                        end
+                    end
                     db.custom[#db.custom + 1] = { id = id, show = true }
                     pendingCustom.id = ""
                     M.Apply()
-                    FF.print("Added custom debuff " .. id)
+                    FF.print("Added custom debuff " .. (spellName(id) or id))
                 end,
             },
         })
         for i, c in ipairs(db.custom) do
             local idx = i
             local id = tonumber(c.id) or 0
-            L:Toggle(("Spell %d"):format(id), c, "show", {
+            L:Toggle(("%s (%d)"):format(spellName(id) or "Spell", id), c, "show", {
                 onChange = M.Apply,
                 indent = 12,
             })
