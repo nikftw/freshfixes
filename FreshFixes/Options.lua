@@ -56,6 +56,14 @@ local function buildPage(e)
 
     local L = FF.UI.Layout(scroll.child, width)
     local m = FF.modules[e.key]
+    -- Modules with something on screen show it filled with sample data
+    if m and m.loaded and m.Preview then
+        local btn = FF.UI.Button(holder, "Preview", 80, 22, function()
+            m.Preview()
+        end, "Shows how this looks with your current settings, using sample data. Press again to hide.")
+        btn:SetPoint("TOPRIGHT", -14, -10)
+        desc:SetPoint("RIGHT", btn, "LEFT", -8, 0)
+    end
     if not (m and m.loaded) then
         L:Header("Module is off")
         L:Desc(FF.IsEnabled(e.key)

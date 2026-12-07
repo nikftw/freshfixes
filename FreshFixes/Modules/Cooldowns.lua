@@ -493,6 +493,7 @@ FF.Init("Cooldowns", function()
         FF.print(("Raid cooldowns test: made-up entries for %d seconds (press Test again to clear). Nothing is sent."):format(TEST_SECONDS))
         M.Refresh()
     end
+    M.Preview = M.Test -- the Preview button at the top of the settings page
 
     -- Sorting (MRT-style rules). Keys compared in order; ties fall through.
     local SORTS = {
