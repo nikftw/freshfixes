@@ -532,6 +532,22 @@ FF.Init("DebuffTracker", function()
         b.dur:SetText("")
     end
 
+    -- A debuff that is up: green tint at full strength, red when weak.
+    local function showFound(b, slot, st)
+        b.state = st
+        b.tex:SetTexture(st.icon or iconPath(slot.icon))
+        b.tex:SetDesaturated(false)
+        if st.best then
+            b.tex:SetVertexColor(1, 1, 1, 1)
+            b.overlay:SetColorTexture(0.15, 0.9, 0.2, 0.35)
+        else
+            b.tex:SetVertexColor(1, 0.35, 0.35, 1)
+            b.overlay:SetColorTexture(0.9, 0.15, 0.1, 0.3)
+        end
+        b.overlay:Show()
+        b.dur:SetText(db.showDuration and durText(st.expires) or "")
+    end
+
     local function applyLock()
         ensureWin()
         win.title:SetShown(not db.locked)
@@ -587,21 +603,10 @@ FF.Init("DebuffTracker", function()
                 end
             else
                 local st = found[slot.key]
-                b.state = st
                 if not st then
                     showMissing(b, slot)
                 else
-                    b.tex:SetTexture(st.icon or iconPath(slot.icon))
-                    b.tex:SetDesaturated(false)
-                    if st.best then
-                        b.tex:SetVertexColor(1, 1, 1, 1)
-                        b.overlay:SetColorTexture(0.15, 0.9, 0.2, 0.35)
-                    else
-                        b.tex:SetVertexColor(1, 0.35, 0.35, 1)
-                        b.overlay:SetColorTexture(0.9, 0.15, 0.1, 0.3)
-                    end
-                    b.overlay:Show()
-                    b.dur:SetText(db.showDuration and durText(st.expires) or "")
+                    showFound(b, slot, st)
                 end
             end
         end
@@ -684,6 +689,91 @@ FF.Init("DebuffTracker", function()
             M.Refresh()
         end
     end)
+
+    -- Preview (settings page button): sample states drawn on our own icons with
+    -- the current settings. The client slots sit above them, so they are switched
+    -- off meanwhile; M.Refresh puts the real state back.
+    do
+        local timer -- set while the preview is shown
+        local SAMPLE = { 12, 65, 24, 8, 30, 17, 100, 5 } -- seconds left
+        local realRefresh = M.Refresh
+
+        local function draw()
+            if container then
+                for akey in pairs(slotOn) do
+                    setSlotOn(akey, false)
+                end
+            end
+            local size = db.iconSize or 28
+            for i, slot in ipairs(activeSlots()) do
+                local b = icons[slot.key]
+                local kind = i % 3 -- 1 full strength, 2 weak, 0 missing
+                if b and kind ~= 0 then
+                    local stacks
+                    for _, fam in ipairs(slot.families) do
+                        stacks = stacks or fam.stacks
+                    end
+                    showFound(b, slot, {
+                        best = kind == 1,
+                        expires = GetTime() + SAMPLE[(i - 1) % #SAMPLE + 1],
+                    })
+                    if stacks then
+                        b.pvCount = b.pvCount or b:CreateFontString(nil, "OVERLAY")
+                        b.pvCount:SetPoint("BOTTOMRIGHT", -1, 1)
+                        applyDurFont(b.pvCount, math.max(8, math.floor(size * 0.38)))
+                        b.pvCount:SetText(kind == 1 and stacks or math.max(1, stacks - 2))
+                        b.pvCount:Show()
+                    end
+                end
+            end
+        end
+
+        function M.Refresh()
+            realRefresh()
+            for _, b in pairs(icons) do
+                if b.pvCount then
+                    b.pvCount:Hide()
+                end
+            end
+            if timer then
+                draw()
+            end
+        end
+
+        local function stop()
+            if not timer then
+                return
+            end
+            timer:Cancel()
+            timer = nil
+            M.Refresh()
+            if container and restricted() then
+                pending = true -- slots that could not be switched back on
+            end
+            FF.print("Debuff Tracker preview cleared")
+        end
+
+        function M.Preview()
+            if timer then
+                stop()
+                return
+            end
+            if container and InCombatLockdown() then
+                FF.print("Debuff Tracker preview needs you out of combat")
+                return
+            end
+            if #activeSlots() == 0 then
+                FF.print("Debuff Tracker: nothing to preview - turn on a debuff under Built-in debuffs or add a custom one")
+                return
+            end
+            timer = C_Timer.NewTimer(30, stop)
+            M.Refresh()
+            FF.print("Debuff Tracker preview for 30s, press Preview again to hide")
+        end
+
+        -- Slots may only be switched back on before combat lockdown starts.
+        FF.On("PLAYER_REGEN_DISABLED", stop)
+    end
 
     FF.Command("debuffs", function(arg)
         arg = (arg or ""):lower()
