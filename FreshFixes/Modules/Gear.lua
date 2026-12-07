@@ -76,10 +76,11 @@ FF.Init("Profiles", function()
     end
 
     -- Reads a unit's equipped gear (the player, or the unit just inspected).
-    -- Returns { ilvl, enchants = {slots}, empty = {slots}, items = {[slot] = itemID} },
-    -- or nil while item data is still loading (final: take what is there).
+    -- Returns { ilvl, enchants = {slots}, empty = {slots}, items = {[slot] = itemID},
+    -- links = {[slot] = itemLink} }, or nil while item data is still loading
+    -- (final: take what is there).
     local function scan(unit, class, final)
-        local r = { enchants = {}, empty = {}, items = {} }
+        local r = { enchants = {}, empty = {}, items = {}, links = {} }
         local mh = GetInventoryItemLink(unit, 16)
         if not readable(mh) then
             return
@@ -95,6 +96,7 @@ FF.Init("Profiles", function()
                 if link then
                     found = found + 1
                     r.items[slot] = tonumber(link:match("item:(%d+)")) or id
+                    r.links[slot] = link
                     if needsEnchant(slot, link, class) and not hasEnchant(link) then
                         r.enchants[#r.enchants + 1] = slot
                     end
@@ -313,8 +315,9 @@ FF.Init("Profiles", function()
     ---------------------------------------------------------------------------
     -- Results window
     ---------------------------------------------------------------------------
-    -- Paper-doll order for the slot icons
+    -- Paper-doll order for the slot icons, in three groups: armor, jewelry, weapons
     local ORDER = { 1, 2, 3, 15, 5, 9, 10, 6, 7, 8, 11, 12, 13, 14, 16, 17, 18 }
+    local GROUP_START = { [11] = true, [16] = true }
     local SLOT_KEY = {
         [1] = "HeadSlot", [2] = "NeckSlot", [3] = "ShoulderSlot", [15] = "BackSlot", [5] = "ChestSlot",
         [9] = "WristSlot", [10] = "HandsSlot", [6] = "WaistSlot", [7] = "LegsSlot", [8] = "FeetSlot",
@@ -333,6 +336,18 @@ FF.Init("Profiles", function()
         return emptyIcon[slot]
     end
 
+    -- The item level of one item, from its link (nil until the item is cached)
+    local getLevel = C_Item.GetDetailedItemLevelInfo
+    local function linkLevel(link)
+        if not (link and getLevel) then
+            return
+        end
+        local lvl = getLevel(link)
+        if readable(lvl) and type(lvl) == "number" and lvl > 0 then
+            return math.floor(lvl + 0.5)
+        end
+    end
+
     local function lookup(list)
         local t = {}
         for _, v in ipairs(list) do
@@ -348,9 +363,132 @@ FF.Init("Profiles", function()
         return m.issues > 0 and 1 or 2
     end
 
+    -- Row layout: name | slot icons (item level on each) | overall item level.
+    -- Two columns of rows, so a 40-player raid still fits on screen.
+    local ICON, GAP, GROUP_GAP, EDGE, ROW_H = 22, 3, 10, 2, 30
+    local NAME_W, ILVL_W, PER_COLUMN = 110, 28, 20
+    local ICONS_W = #ORDER * ICON + (#ORDER - 3) * GAP + 2 * GROUP_GAP
+    local ICONS_RIGHT = 4 + ILVL_W + 10 -- space for the overall item level
+    local COL_W = 8 + NAME_W + 8 + ICONS_W + ICONS_RIGHT
+
+    local function iconEnter(b)
+        local e = b.entry
+        if not e then
+            return
+        end
+        GameTooltip:SetOwner(b, "ANCHOR_RIGHT")
+        if e.player and e.id then
+            GameTooltip:SetInventoryItem("player", e.slot)
+        elseif e.link then
+            GameTooltip:SetHyperlink(e.link)
+        elseif e.id then
+            GameTooltip:SetItemByID(e.id)
+        else
+            GameTooltip:SetText(SLOT_NAMES[e.slot] or "", 1, 1, 1)
+        end
+        local bad, warn, muted = FF.C.bad, FF.C.warn, FF.C.muted
+        if e.problem == "empty" then
+            GameTooltip:AddLine("Empty slot", bad[1], bad[2], bad[3])
+        elseif e.problem == "enchant" then
+            GameTooltip:AddLine("Missing enchant", warn[1], warn[2], warn[3])
+        elseif not e.id then
+            GameTooltip:AddLine("Empty (not needed)", muted[1], muted[2], muted[3])
+        end
+        GameTooltip:Show()
+    end
+
+    local function iconLeave()
+        GameTooltip:Hide()
+    end
+
+    local function makeIcon(row)
+        local b = CreateFrame("Frame", nil, row)
+        b:EnableMouse(true)
+        b.tex = b:CreateTexture(nil, "ARTWORK")
+        b.tex:SetAllPoints()
+        b.tex:SetTexCoord(0.08, 0.92, 0.08, 0.92)
+        b.tint = b:CreateTexture(nil, "ARTWORK", nil, 1)
+        b.tint:SetAllPoints()
+        -- dark strip behind the item level so it reads on any icon
+        b.shade = b:CreateTexture(nil, "ARTWORK", nil, 2)
+        b.shade:SetPoint("BOTTOMLEFT")
+        b.shade:SetPoint("BOTTOMRIGHT")
+        b.shade:SetHeight(10)
+        b.shade:SetColorTexture(0, 0, 0, 0.55)
+        b.edges = {}
+        local sides = { { "TOPLEFT", "TOPRIGHT" }, { "BOTTOMLEFT", "BOTTOMRIGHT" }, { "TOPLEFT", "BOTTOMLEFT" }, { "TOPRIGHT", "BOTTOMRIGHT" } }
+        for i, s in ipairs(sides) do
+            local t = b:CreateTexture(nil, "OVERLAY")
+            t:SetPoint(s[1])
+            t:SetPoint(s[2])
+            if i <= 2 then
+                t:SetHeight(EDGE)
+            else
+                t:SetWidth(EDGE)
+            end
+            b.edges[i] = t
+        end
+        b.ilvl = b:CreateFontString(nil, "OVERLAY")
+        b.ilvl:SetDrawLayer("OVERLAY", 7)
+        b.ilvl:SetFont(FF.FONT, 10, "OUTLINE")
+        b.ilvl:SetPoint("BOTTOM", 1, 0)
+        b:SetScript("OnEnter", iconEnter)
+        b:SetScript("OnLeave", iconLeave)
+        return b
+    end
+
+    local function setEdges(b, c, a)
+        for _, t in ipairs(b.edges) do
+            t:SetColorTexture(c[1], c[2], c[3], a)
+        end
+    end
+
+    -- Slot icons for one row (entries = nil: a player not checked yet)
+    local function showIcons(row, entries)
+        row.ffGear = row.ffGear or {}
+        local icons = row.ffGear
+        for i = (entries and #entries or 0) + 1, #icons do
+            icons[i]:Hide()
+            icons[i].entry = nil
+        end
+        if not entries then
+            return
+        end
+        local size = FF.PixelHeight(win, ICON)
+        local x, y = COL_W - ICONS_RIGHT - ICONS_W, -math.floor((ROW_H - ICON) / 2)
+        for i, e in ipairs(entries) do
+            local b = icons[i] or makeIcon(row)
+            icons[i] = b
+            if i > 1 then
+                x = x + ICON + (GROUP_START[e.slot] and GROUP_GAP or GAP)
+            end
+            b:ClearAllPoints()
+            b:SetPoint("TOPLEFT", row, "TOPLEFT", x, y)
+            b:SetSize(size, size)
+            b.entry = e
+            FF.SetIcon(b.tex, slotIcon(e.slot, e.id))
+            b.tex:SetDesaturated(not e.id)
+            b.tex:SetAlpha(e.id and 1 or 0.45)
+            local c = e.problem == "empty" and FF.C.bad or (e.problem == "enchant" and FF.C.warn)
+            if c then
+                b.tint:SetColorTexture(c[1], c[2], c[3], e.problem == "empty" and 0.35 or 0.15)
+                b.tint:Show()
+                setEdges(b, c, 1)
+            else
+                b.tint:Hide()
+                setEdges(b, { 0, 0, 0 }, 0.7)
+            end
+            b.ilvl:SetText(e.ilvl and tostring(e.ilvl) or "")
+            b.shade:SetShown(e.ilvl ~= nil)
+            b:Show()
+        end
+        row.text:SetPoint("RIGHT", icons[1], "LEFT", -6, 0)
+    end
+
     -- Players with issues first, then the rest by item level, then anyone not
-    -- inspected yet. Each row: name, an icon per slot (E = missing enchant,
-    -- X = empty slot), item level.
+    -- inspected yet. Each row: name, an icon per slot with its item level
+    -- (red = empty slot, yellow = missing enchant; hover for the item), and
+    -- the player's item level.
     refresh = function()
         if not win or not win:IsShown() then
             return
@@ -377,26 +515,26 @@ FF.Init("Profiles", function()
             end
             return a.name < b.name
         end)
-        local muted = FF.Hex(FF.C.muted)
+        local muted, bad, warn = FF.Hex(FF.C.muted), FF.Hex(FF.C.bad), FF.Hex(FF.C.warn)
         local rows = {}
         for _, m in ipairs(list) do
             local r = m.r
             if r then
                 local ench, empty = lookup(r.enchants), lookup(r.empty)
-                local badges = {}
+                local entries = {}
                 for _, slot in ipairs(ORDER) do
-                    local id = r.items[slot]
-                    badges[#badges + 1] = {
-                        icon = slotIcon(slot, id),
-                        text = empty[slot] and "|cffff5050X|r" or (ench[slot] and "|cffff5050E|r" or ""),
-                        dim = not id,
+                    local link = r.links and r.links[slot]
+                    entries[#entries + 1] = {
+                        slot = slot, id = r.items[slot], link = link, ilvl = linkLevel(link),
+                        player = m.unit == "player",
+                        problem = empty[slot] and "empty" or (ench[slot] and "enchant") or nil,
                     }
                 end
                 local p = problems(r)
                 rows[#rows + 1] = {
-                    text = FF.ClassColor(m.class, m.name) .. (m.issues > 0 and ("  |cffff6060" .. m.issues .. "|r") or ""),
+                    text = FF.ClassColor(m.class, m.name) .. (m.issues > 0 and ("  " .. bad .. m.issues .. "|r") or ""),
                     right = tostring(r.ilvl),
-                    badges = badges,
+                    gear = entries,
                     tooltip = m.name .. "\nItem level " .. r.ilvl .. (#p > 0 and ("\n" .. table.concat(p, "\n")) or "\nNo issues"),
                 }
             else
@@ -412,15 +550,25 @@ FF.Init("Profiles", function()
         if ticker then
             state = InCombatLockdown() and " - paused in combat" or " - checking..."
         end
-        win.title:SetText(("Gear Check  %s%d/%d checked, %d with issues%s|r")
-            :format(muted, done, #members, withIssues, state))
+        win.title:SetText(("Gear Check  %s%d/%d checked, %d with issues%s|r    %sred|r%s = empty slot,|r %syellow|r%s = missing enchant|r")
+            :format(muted, done, #members, withIssues, state, bad, muted, warn, muted))
+        local per = math.max(PER_COLUMN, math.ceil(#rows / 2))
+        if win.perColumn ~= per then
+            win:SetGrid(per, 2, COL_W)
+        end
         win:SetRows(rows)
+        for _, row in ipairs(win.rows) do
+            if row:IsShown() and row.data then
+                showIcons(row, row.data.gear)
+            end
+        end
     end
 
     local function makeWin()
         if not win then
-            win = FF.ListWindow("Gear", "Gear Check", 120 + #ORDER * 18 + 34, 41)
-            win.rightWidth = 24 -- item levels line up, so the slot icons do too
+            win = FF.ListWindow("Gear", "Gear Check", COL_W, PER_COLUMN * 2)
+            win.rowH = ROW_H
+            win.rightWidth = ILVL_W -- item levels line up, so the slot icons do too
             win:HookScript("OnHide", stop)
         end
     end
