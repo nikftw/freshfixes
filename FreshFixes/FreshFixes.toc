@@ -37,7 +37,6 @@ Modules\CoTank.lua
 Modules\Summon.lua
 Modules\Resurrect.lua
 Modules\Waypoints.lua
-Modules\Professions.lua
 Modules\Guild.lua
 Modules\DropCheapest.lua
 Modules\DebuffTracker.lua

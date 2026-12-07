@@ -290,7 +290,7 @@ FF.Init("Profiles", function()
         })
 
         -- the other sections of this page
-        for _, key in ipairs({ "Professions", "Guild" }) do
+        for _, key in ipairs({ "Guild" }) do
             local m = FF.modules[key]
             if m and m.Section then
                 m.Section(L)
