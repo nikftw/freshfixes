@@ -633,120 +633,122 @@ FF.Init("Blessings", function()
     ---------------------------------------------------------------------------
     -- Receiving: PLPWR from a group member; paladin-only for paladin data
     ---------------------------------------------------------------------------
-    local CH = { PARTY = true, RAID = true, INSTANCE_CHAT = true, WHISPER = true }
-    local function skillOk(v)
-        v = tonumber(v)
-        if type(v) ~= "number" or v < 0 or v > 8 or math.floor(v) ~= v then return end
-        if v == 4 then return 0 end -- Salvation (PallyPower users may still send it): read as none
-        return v
-    end
-    local function classOk(v)
-        v = tonumber(v)
-        if type(v) ~= "number" or v < 1 or v > MAXC or math.floor(v) ~= v then return end
-        return v
-    end
-
-    -- PallyPower ParseMessage accept: self, CheckLeader(sender), or *our* freeassign
-    local function allowed(sender, _su, target)
-        return target == sender or checkLeader(sender) or db.free
-    end
-
-    local function parse(sender, su, msg)
-        local senderPally = unitClass(su) == "PALADIN"
-        if msg == "REQ" then
-            replyToReq(sender)
-            return
+    do
+        local CH = { PARTY = true, RAID = true, INSTANCE_CHAT = true, WHISPER = true }
+        local function skillOk(v)
+            v = tonumber(v)
+            if type(v) ~= "number" or v < 0 or v > 8 or math.floor(v) ~= v then return end
+            if v == 4 then return 0 end -- Salvation (PallyPower users may still send it): read as none
+            return v
         end
-        if msg:find("^PPLEADER ") then
-            local name = bare(msg:match("^PPLEADER (.+)"))
-            name = name and (resolve(name) or name)
-            if name and not inInstanceGroup() then leaders[name] = true end
-            return
+        local function classOk(v)
+            v = tonumber(v)
+            if type(v) ~= "number" or v < 1 or v > MAXC or math.floor(v) ~= v then return end
+            return v
         end
-        if msg:find("^SELF ") then
-            if not senderPally then return end
-            local nums, a = msg:match("^SELF ([0-9a-fn]+)@([0-9n]*)")
-            if not nums or #nums < 12 then return end
-            a = a or ""
-            local p = pals[sender] or {}
-            p.ranks = {}
-            for b = 1, 6 do
-                local r = nums:sub(b * 2 - 1, b * 2 - 1)
-                if r ~= "n" and b ~= 4 then p.ranks[b] = tonumber(r, 16) end
+
+        -- PallyPower ParseMessage accept: self, CheckLeader(sender), or *our* freeassign
+        local function allowed(sender, _su, target)
+            return target == sender or checkLeader(sender) or db.free
+        end
+
+        local function parse(sender, su, msg)
+            local senderPally = unitClass(su) == "PALADIN"
+            if msg == "REQ" then
+                replyToReq(sender)
+                return
             end
-            pals[sender] = p
-            assign[sender] = {}
-            for c = 1, MAXC do
-                assign[sender][c] = skillOk(a:sub(c, c)) or 0
+            if msg:find("^PPLEADER ") then
+                local name = bare(msg:match("^PPLEADER (.+)"))
+                name = name and (resolve(name) or name)
+                if name and not inInstanceGroup() then leaders[name] = true end
+                return
             end
-        elseif msg:find("^PASSIGN ") then
-            local name, a = msg:match("^PASSIGN (.+)@([0-9n]*)")
-            local target, tu = resolve(name)
-            if not target or unitClass(tu) ~= "PALADIN" or not a or #a > MAXC or not allowed(sender, su, target) then return end
-            assign[target] = {}
-            for c = 1, MAXC do assign[target][c] = skillOk(a:sub(c, c)) or 0 end
-        elseif msg:find("^ASSIGN ") then
-            local name, c, b = msg:match("^ASSIGN (.+) (%d+) (%d+)$")
-            local target, tu = resolve(name)
-            c, b = classOk(c), skillOk(b)
-            if not (target and c and b ~= nil) or unitClass(tu) ~= "PALADIN" or not allowed(sender, su, target) then return end
-            assign[target] = assign[target] or {}
-            assign[target][c] = b
-        elseif msg:find("^MASSIGN ") then
-            local name, b = msg:match("^MASSIGN (.+) (%d+)$")
-            local target, tu = resolve(name)
-            b = skillOk(b)
-            if not (target and b ~= nil) or unitClass(tu) ~= "PALADIN" or not allowed(sender, su, target) then return end
-            assign[target] = {}
-            for c = 1, MAXC do assign[target][c] = b end
-        elseif msg:find("^NASSIGN ") then
-            local n = 0
-            for pn, c, tn, b in msg:sub(9):gmatch("([^@]*) ([^@]*) ([^@]*) ([^@]*)") do
-                n = n + 1
-                if n > 5 then break end
-                if pn ~= "" and tn ~= "" then
-                    local target, tu = resolve((pn:gsub("_", " ")))
-                    local tname = bare((tn:gsub("_", " ")))
-                    c, b = classOk(c), skillOk(b)
-                    if target and tname and c and b ~= nil and unitClass(tu) == "PALADIN" and allowed(sender, su, target) then
-                        normal[target] = normal[target] or {}
-                        normal[target][c] = normal[target][c] or {}
-                        local t = normal[target][c]
-                        local count = 0
-                        for _ in pairs(t) do count = count + 1 end
-                        if b == 0 then t[tname] = nil elseif t[tname] or count < 40 then t[tname] = b end
+            if msg:find("^SELF ") then
+                if not senderPally then return end
+                local nums, a = msg:match("^SELF ([0-9a-fn]+)@([0-9n]*)")
+                if not nums or #nums < 12 then return end
+                a = a or ""
+                local p = pals[sender] or {}
+                p.ranks = {}
+                for b = 1, 6 do
+                    local r = nums:sub(b * 2 - 1, b * 2 - 1)
+                    if r ~= "n" and b ~= 4 then p.ranks[b] = tonumber(r, 16) end
+                end
+                pals[sender] = p
+                assign[sender] = {}
+                for c = 1, MAXC do
+                    assign[sender][c] = skillOk(a:sub(c, c)) or 0
+                end
+            elseif msg:find("^PASSIGN ") then
+                local name, a = msg:match("^PASSIGN (.+)@([0-9n]*)")
+                local target, tu = resolve(name)
+                if not target or unitClass(tu) ~= "PALADIN" or not a or #a > MAXC or not allowed(sender, su, target) then return end
+                assign[target] = {}
+                for c = 1, MAXC do assign[target][c] = skillOk(a:sub(c, c)) or 0 end
+            elseif msg:find("^ASSIGN ") then
+                local name, c, b = msg:match("^ASSIGN (.+) (%d+) (%d+)$")
+                local target, tu = resolve(name)
+                c, b = classOk(c), skillOk(b)
+                if not (target and c and b ~= nil) or unitClass(tu) ~= "PALADIN" or not allowed(sender, su, target) then return end
+                assign[target] = assign[target] or {}
+                assign[target][c] = b
+            elseif msg:find("^MASSIGN ") then
+                local name, b = msg:match("^MASSIGN (.+) (%d+)$")
+                local target, tu = resolve(name)
+                b = skillOk(b)
+                if not (target and b ~= nil) or unitClass(tu) ~= "PALADIN" or not allowed(sender, su, target) then return end
+                assign[target] = {}
+                for c = 1, MAXC do assign[target][c] = b end
+            elseif msg:find("^NASSIGN ") then
+                local n = 0
+                for pn, c, tn, b in msg:sub(9):gmatch("([^@]*) ([^@]*) ([^@]*) ([^@]*)") do
+                    n = n + 1
+                    if n > 5 then break end
+                    if pn ~= "" and tn ~= "" then
+                        local target, tu = resolve((pn:gsub("_", " ")))
+                        local tname = bare((tn:gsub("_", " ")))
+                        c, b = classOk(c), skillOk(b)
+                        if target and tname and c and b ~= nil and unitClass(tu) == "PALADIN" and allowed(sender, su, target) then
+                            normal[target] = normal[target] or {}
+                            normal[target][c] = normal[target][c] or {}
+                            local t = normal[target][c]
+                            local count = 0
+                            for _ in pairs(t) do count = count + 1 end
+                            if b == 0 then t[tname] = nil elseif t[tname] or count < 40 then t[tname] = b end
+                        end
                     end
                 end
+            elseif msg:find("^CLEAR") then
+                if checkLeader(sender) then
+                    for name in pairs(assign) do assign[name] = {} end
+                    wipe(normal)
+                elseif db.free then
+                    assign[me] = {}
+                    normal[me] = nil
+                end
+            elseif msg:find("^ASELF ") or msg:find("^AASSIGN ") then
+                return -- group auras: ignore PallyPower aura traffic
+            elseif msg:find("^SALV") then
+                return -- "SALV" / "SALVASSIGN" from older Fresh Fixes: Salvation is gone, ignore
             end
-        elseif msg:find("^CLEAR") then
-            if checkLeader(sender) then
-                for name in pairs(assign) do assign[name] = {} end
-                wipe(normal)
-            elseif db.free then
-                assign[me] = {}
-                normal[me] = nil
+            if senderPally and pals[sender] then
+                if msg:find("FREEASSIGN YES", 1, true) then pals[sender].free = true
+                elseif msg:find("FREEASSIGN NO", 1, true) then pals[sender].free = false end
             end
-        elseif msg:find("^ASELF ") or msg:find("^AASSIGN ") then
-            return -- group auras: ignore PallyPower aura traffic
-        elseif msg:find("^SALV") then
-            return -- "SALV" / "SALVASSIGN" from older Fresh Fixes: Salvation is gone, ignore
+            changed()
         end
-        if senderPally and pals[sender] then
-            if msg:find("FREEASSIGN YES", 1, true) then pals[sender].free = true
-            elseif msg:find("FREEASSIGN NO", 1, true) then pals[sender].free = false end
-        end
-        changed()
-    end
 
-    local function onAddon(_, prefix, msg, channel, source)
-        if not readable(prefix) or prefix ~= PREFIX then return end
-        if not (readable(msg) and readable(channel) and readable(source)) then return end
-        if type(msg) ~= "string" or #msg > 255 or not CH[channel] or not IsInGroup() then return end
-        local sender, su = resolve(Ambiguate and Ambiguate(source, "none") or source)
-        if not sender or sender == me then return end -- must be in our group
-        parse(sender, su, msg)
+        local function onAddon(_, prefix, msg, channel, source)
+            if not readable(prefix) or prefix ~= PREFIX then return end
+            if not (readable(msg) and readable(channel) and readable(source)) then return end
+            if type(msg) ~= "string" or #msg > 255 or not CH[channel] or not IsInGroup() then return end
+            local sender, su = resolve(Ambiguate and Ambiguate(source, "none") or source)
+            if not sender or sender == me then return end -- must be in our group
+            parse(sender, su, msg)
+        end
+        FF.On("CHAT_MSG_ADDON", onAddon)
     end
-    FF.On("CHAT_MSG_ADDON", onAddon)
 
     ---------------------------------------------------------------------------
     -- Paladin rows: you first, then every other paladin in the party/raid
@@ -825,309 +827,311 @@ FF.Init("Blessings", function()
     ---------------------------------------------------------------------------
     -- Auto-assign (assignment panel only — not in settings)
     ---------------------------------------------------------------------------
-    -- Forever: no Sanctuary (was 6). Prefer Kings / Might / Wisdom / Light.
-    local PRIO = {
-        { 3, 2, 5 }, { 3, 2, 5 }, { 3, 1, 5 }, { 3, 1, 2, 5 }, { 3, 1, 2, 5 },
-        { 3, 2, 1, 5 }, { 3, 1, 5 }, { 3, 1, 5 }, { 3, 1, 2, 5 },
-    }
-    local PREFER = { [1] = 1, [2] = 3, [6] = 2, [3] = 2 } -- paladin spec → preferred blessing
-    -- 1 Wisdom, 2 Might. Hybrids report talent-tab preference via FFIXES "B" (Q / N1|N2).
-    local CASTER = { PRIEST = true, MAGE = true, WARLOCK = true }
-    local PHYSICAL = { WARRIOR = true, ROGUE = true }
-    -- Primary talent tab → preferred bless (each client reads only its own talents).
-    local TAB_NEED = {
-        DRUID   = { [1] = 1, [2] = 2, [3] = 1 }, -- Balance Wis, Feral Might, Resto Wis
-        SHAMAN  = { [1] = 1, [2] = 2, [3] = 1 }, -- Ele Wis, Enh Might, Resto Wis
-        HUNTER  = { [1] = 1, [2] = 1, [3] = 2 }, -- BM Wis, MM Wis, Survival Might
-        PALADIN = { [1] = 1, [2] = 2, [3] = 2 }, -- Holy Wis, Prot Might, Ret Might
-    }
+    do
+        -- Forever: no Sanctuary (was 6). Prefer Kings / Might / Wisdom / Light.
+        local PRIO = {
+            { 3, 2, 5 }, { 3, 2, 5 }, { 3, 1, 5 }, { 3, 1, 2, 5 }, { 3, 1, 2, 5 },
+            { 3, 2, 1, 5 }, { 3, 1, 5 }, { 3, 1, 5 }, { 3, 1, 2, 5 },
+        }
+        local PREFER = { [1] = 1, [2] = 3, [6] = 2, [3] = 2 } -- paladin spec → preferred blessing
+        -- 1 Wisdom, 2 Might. Hybrids report talent-tab preference via FFIXES "B" (Q / N1|N2).
+        local CASTER = { PRIEST = true, MAGE = true, WARLOCK = true }
+        local PHYSICAL = { WARRIOR = true, ROGUE = true }
+        -- Primary talent tab → preferred bless (each client reads only its own talents).
+        local TAB_NEED = {
+            DRUID   = { [1] = 1, [2] = 2, [3] = 1 }, -- Balance Wis, Feral Might, Resto Wis
+            SHAMAN  = { [1] = 1, [2] = 2, [3] = 1 }, -- Ele Wis, Enh Might, Resto Wis
+            HUNTER  = { [1] = 1, [2] = 1, [3] = 2 }, -- BM Wis, MM Wis, Survival Might
+            PALADIN = { [1] = 1, [2] = 2, [3] = 2 }, -- Holy Wis, Prot Might, Ret Might
+        }
 
-    local function palKnows(n, b)
-        local p = pals[n]
-        return p and p.ranks and p.ranks[b] and true or false
-    end
+        local function palKnows(n, b)
+            local p = pals[n]
+            return p and p.ranks and p.ranks[b] and true or false
+        end
 
-    -- Local talent-tab preference (no inspect). Role overrides when set.
-    local function myNeedBless()
-        local role = UnitGroupRolesAssigned("player")
-        if role == "HEALER" then return 1 end
-        if role == "TANK" then return 2 end
-        local _, class = UnitClass("player")
-        if CASTER[class] then return 1 end
-        if PHYSICAL[class] then return 2 end
-        local map = TAB_NEED[class]
-        if map then
-            local tab = mySpec()
-            if tab and map[tab] then return map[tab] end
+        -- Local talent-tab preference (no inspect). Role overrides when set.
+        local function myNeedBless()
+            local role = UnitGroupRolesAssigned("player")
+            if role == "HEALER" then return 1 end
+            if role == "TANK" then return 2 end
+            local _, class = UnitClass("player")
+            if CASTER[class] then return 1 end
+            if PHYSICAL[class] then return 2 end
+            local map = TAB_NEED[class]
+            if map then
+                local tab = mySpec()
+                if tab and map[tab] then return map[tab] end
+                return 1
+            end
             return 1
         end
-        return 1
-    end
 
-    -- [canonicalKey] = 1|2 from Fresh Fixes peers (and self). Filled by Auto Q/N.
-    local needByKey = {}
+        -- [canonicalKey] = 1|2 from Fresh Fixes peers (and self). Filled by Auto Q/N.
+        local needByKey = {}
 
-    local function reportNeed()
-        if not IsInGroup() then return end
-        FF.Send("B", "N" .. myNeedBless(), "GROUP")
-    end
-
-    -- FFIXES "B": s<0-3> pala talent tab · Q ask preferred Wis/Might · N1|N2 reply
-    FF.OnComm("B", function(payload, _, display, key)
-        if payload == "Q" then
-            if key == FF.UnitKey("player") then return end
-            C_Timer.After(math.random() * 0.25, reportNeed)
-            return
+        local function reportNeed()
+            if not IsInGroup() then return end
+            FF.Send("B", "N" .. myNeedBless(), "GROUP")
         end
-        local need = payload:match("^N([12])$")
-        if need and key then
-            needByKey[FF.CanonicalKey(key)] = tonumber(need)
-            return
-        end
-        local sender, su = resolve(display)
-        local s = payload:match("^s([0-3])$")
-        if sender and s and unitClass(su) == "PALADIN" and pals[sender] then
-            pals[sender].spec = tonumber(s)
-            changed()
-        end
-    end)
 
-    -- Preferred Might(2) / Wisdom(1): reported talent need → role → class default.
-    local function unitNeedBless(u)
-        if not u then return 1 end
-        local key = FF.UnitKey(u)
-        if key then
-            local reported = needByKey[FF.CanonicalKey(key)]
-            if reported == 1 or reported == 2 then return reported end
+        -- FFIXES "B": s<0-3> pala talent tab · Q ask preferred Wis/Might · N1|N2 reply
+        FF.OnComm("B", function(payload, _, display, key)
+            if payload == "Q" then
+                if key == FF.UnitKey("player") then return end
+                C_Timer.After(math.random() * 0.25, reportNeed)
+                return
+            end
+            local need = payload:match("^N([12])$")
+            if need and key then
+                needByKey[FF.CanonicalKey(key)] = tonumber(need)
+                return
+            end
+            local sender, su = resolve(display)
+            local s = payload:match("^s([0-3])$")
+            if sender and s and unitClass(su) == "PALADIN" and pals[sender] then
+                pals[sender].spec = tonumber(s)
+                changed()
+            end
+        end)
+
+        -- Preferred Might(2) / Wisdom(1): reported talent need → role → class default.
+        local function unitNeedBless(u)
+            if not u then return 1 end
+            local key = FF.UnitKey(u)
+            if key then
+                local reported = needByKey[FF.CanonicalKey(key)]
+                if reported == 1 or reported == 2 then return reported end
+            end
+            if u == "player" then return myNeedBless() end
+
+            local role = UnitGroupRolesAssigned(u)
+            if role == "HEALER" then return 1 end
+            if role == "TANK" then return 2 end
+            local class = unitClass(u)
+            if CASTER[class] then return 1 end
+            if PHYSICAL[class] then return 2 end
+            if class == "PALADIN" then return 2 end
+            -- Hybrid / unknown without a Fresh Fixes reply: Wisdom
+            return 1
         end
-        if u == "player" then return myNeedBless() end
 
-        local role = UnitGroupRolesAssigned(u)
-        if role == "HEALER" then return 1 end
-        if role == "TANK" then return 2 end
-        local class = unitClass(u)
-        if CASTER[class] then return 1 end
-        if PHYSICAL[class] then return 2 end
-        if class == "PALADIN" then return 2 end
-        -- Hybrid / unknown without a Fresh Fixes reply: Wisdom
-        return 1
-    end
-
-    local function clearNormalsQuiet(pal)
-        local byClass = normal[pal]
-        if not byClass then return end
-        for c, byName in pairs(byClass) do
-            local names = {}
-            for tname in pairs(byName) do names[#names + 1] = tname end
-            for _, tname in ipairs(names) do setNormal(pal, c, tname, 0, true) end
+        local function clearNormalsQuiet(pal)
+            local byClass = normal[pal]
+            if not byClass then return end
+            for c, byName in pairs(byClass) do
+                local names = {}
+                for tname in pairs(byName) do names[#names + 1] = tname end
+                for _, tname in ipairs(names) do setNormal(pal, c, tname, 0, true) end
+            end
         end
-    end
 
-    -- 3+ paladins: classic one-blessing-per-class.
-    local function autoClassic(list)
-        local plan = {}
-        for _, n in ipairs(list) do plan[n] = {} end
-        for c = 1, MAXC do
-            local used = {}
-            for _, b in ipairs(PRIO[c]) do
+        -- 3+ paladins: classic one-blessing-per-class.
+        local function autoClassic(list)
+            local plan = {}
+            for _, n in ipairs(list) do plan[n] = {} end
+            for c = 1, MAXC do
+                local used = {}
+                for _, b in ipairs(PRIO[c]) do
+                    local best, score
+                    for _, n in ipairs(list) do
+                        local p = pals[n]
+                        if not used[n] and p.ranks and p.ranks[b] then
+                            local s = p.ranks[b] + ((p.spec or 0) == PREFER[b] and 100 or 0)
+                            if not score or s > score then best, score = n, s end
+                        end
+                    end
+                    if best then
+                        used[best] = true
+                        plan[best][c] = b
+                    end
+                end
+            end
+            return plan
+        end
+
+        -- 1–2 paladins: Kings + Might/Wisdom by player specs, with individuals for the odd ones out.
+        local function autoSmart(list)
+            local plan = {}
+            for _, n in ipairs(list) do plan[n] = {} end
+
+            -- Pick Kings paladin (Holy preferred, then highest Kings rank).
+            local kingsPal, otherPal
+            if #list == 1 then
+                kingsPal = list[1]
+            else
                 local best, score
                 for _, n in ipairs(list) do
-                    local p = pals[n]
-                    if not used[n] and p.ranks and p.ranks[b] then
-                        local s = p.ranks[b] + ((p.spec or 0) == PREFER[b] and 100 or 0)
+                    if palKnows(n, 3) then
+                        local p = pals[n]
+                        local s = (p.ranks[3] or 0) + ((p.spec or 0) == 1 and 100 or 0) + ((p.spec or 0) == 2 and 40 or 0)
                         if not score or s > score then best, score = n, s end
                     end
                 end
-                if best then
-                    used[best] = true
-                    plan[best][c] = b
-                end
-            end
-        end
-        return plan
-    end
-
-    -- 1–2 paladins: Kings + Might/Wisdom by player specs, with individuals for the odd ones out.
-    local function autoSmart(list)
-        local plan = {}
-        for _, n in ipairs(list) do plan[n] = {} end
-
-        -- Pick Kings paladin (Holy preferred, then highest Kings rank).
-        local kingsPal, otherPal
-        if #list == 1 then
-            kingsPal = list[1]
-        else
-            local best, score
-            for _, n in ipairs(list) do
-                if palKnows(n, 3) then
-                    local p = pals[n]
-                    local s = (p.ranks[3] or 0) + ((p.spec or 0) == 1 and 100 or 0) + ((p.spec or 0) == 2 and 40 or 0)
-                    if not score or s > score then best, score = n, s end
-                end
-            end
-            kingsPal = best or list[1]
-            otherPal = list[1] == kingsPal and list[2] or list[1]
-            if not palKnows(otherPal, 1) and not palKnows(otherPal, 2) then
-                -- Swap if the "other" can't do Wis/Might but kingsPal can.
-                if palKnows(kingsPal, 1) or palKnows(kingsPal, 2) then
-                    kingsPal, otherPal = otherPal, kingsPal
-                end
-            end
-        end
-
-        local classesPresent = {}
-        for c = 1, MAXC do
-            if #classMembers(c) > 0 then classesPresent[#classesPresent + 1] = c end
-        end
-
-        for _, c in ipairs(classesPresent) do
-            local members = classMembers(c)
-            local nMight, nWis = 0, 0
-            for _, m in ipairs(members) do
-                if unitNeedBless(m.unit) == 2 then nMight = nMight + 1 else nWis = nWis + 1 end
-            end
-            local majority = nMight >= nWis and 2 or 1 -- Might or Wisdom
-            local minority = majority == 2 and 1 or 2
-
-            if kingsPal and palKnows(kingsPal, 3) then
-                plan[kingsPal][c] = 3
-            elseif kingsPal then
-                -- No Kings: fall back to class priority on the sole / kings slot.
-                for _, b in ipairs(PRIO[c]) do
-                    if palKnows(kingsPal, b) then plan[kingsPal][c] = b; break end
-                end
-            end
-
-            if otherPal then
-                if palKnows(otherPal, majority) then
-                    plan[otherPal][c] = majority
-                elseif palKnows(otherPal, minority) then
-                    plan[otherPal][c] = minority
-                    majority, minority = minority, majority
-                else
-                    for _, b in ipairs(PRIO[c]) do
-                        if b ~= 3 and palKnows(otherPal, b) then plan[otherPal][c] = b; break end
+                kingsPal = best or list[1]
+                otherPal = list[1] == kingsPal and list[2] or list[1]
+                if not palKnows(otherPal, 1) and not palKnows(otherPal, 2) then
+                    -- Swap if the "other" can't do Wis/Might but kingsPal can.
+                    if palKnows(kingsPal, 1) or palKnows(kingsPal, 2) then
+                        kingsPal, otherPal = otherPal, kingsPal
                     end
                 end
-            elseif kingsPal and plan[kingsPal][c] == 3 then
-                -- Solo pally on Kings: class stays Kings; individuals cover Might/Wisdom below.
-            elseif kingsPal and not plan[kingsPal][c] then
-                if palKnows(kingsPal, majority) then plan[kingsPal][c] = majority
-                else
+            end
+
+            local classesPresent = {}
+            for c = 1, MAXC do
+                if #classMembers(c) > 0 then classesPresent[#classesPresent + 1] = c end
+            end
+
+            for _, c in ipairs(classesPresent) do
+                local members = classMembers(c)
+                local nMight, nWis = 0, 0
+                for _, m in ipairs(members) do
+                    if unitNeedBless(m.unit) == 2 then nMight = nMight + 1 else nWis = nWis + 1 end
+                end
+                local majority = nMight >= nWis and 2 or 1 -- Might or Wisdom
+                local minority = majority == 2 and 1 or 2
+
+                if kingsPal and palKnows(kingsPal, 3) then
+                    plan[kingsPal][c] = 3
+                elseif kingsPal then
+                    -- No Kings: fall back to class priority on the sole / kings slot.
                     for _, b in ipairs(PRIO[c]) do
                         if palKnows(kingsPal, b) then plan[kingsPal][c] = b; break end
                     end
                 end
-            end
-        end
 
-        return plan, kingsPal, otherPal
-    end
-
-    local function applySmartIndividuals(list, plan, kingsPal, otherPal)
-        -- Clear old individuals for pals we can edit, then set new ones.
-        for _, n in ipairs(list) do
-            if canEdit(n) then clearNormalsQuiet(n) end
-        end
-        for c = 1, MAXC do
-            local members = classMembers(c)
-            if #members == 0 then -- skip
-            else
-                local classBless = {}
-                for _, n in ipairs(list) do classBless[n] = plan[n] and plan[n][c] or 0 end
-
-                for _, m in ipairs(members) do
-                    local need = unitNeedBless(m.unit) -- 1 Wis or 2 Might
-                    if #list == 1 then
-                        local pal = list[1]
-                        local cb = classBless[pal] or 0
-                        -- Solo: Kings (or other) as class; individual for Might/Wisdom when different.
-                        if canEdit(pal) and palKnows(pal, need) and need ~= cb then
-                            setNormal(pal, c, m.name, need, true)
-                        end
+                if otherPal then
+                    if palKnows(otherPal, majority) then
+                        plan[otherPal][c] = majority
+                    elseif palKnows(otherPal, minority) then
+                        plan[otherPal][c] = minority
+                        majority, minority = minority, majority
                     else
-                        -- Duo: Kings from kingsPal, Wis/Might class from otherPal.
-                        -- Individual when this player needs the opposite of otherPal's class bless.
-                        local secondary = otherPal and classBless[otherPal] or 0
-                        local giver = otherPal
-                        if giver and canEdit(giver) and need ~= secondary and palKnows(giver, need) then
-                            setNormal(giver, c, m.name, need, true)
-                        elseif kingsPal and canEdit(kingsPal) and need ~= (classBless[kingsPal] or 0)
-                            and need ~= secondary and palKnows(kingsPal, need) then
-                            -- Fallback if other can't cover.
-                            setNormal(kingsPal, c, m.name, need, true)
+                        for _, b in ipairs(PRIO[c]) do
+                            if b ~= 3 and palKnows(otherPal, b) then plan[otherPal][c] = b; break end
+                        end
+                    end
+                elseif kingsPal and plan[kingsPal][c] == 3 then
+                    -- Solo pally on Kings: class stays Kings; individuals cover Might/Wisdom below.
+                elseif kingsPal and not plan[kingsPal][c] then
+                    if palKnows(kingsPal, majority) then plan[kingsPal][c] = majority
+                    else
+                        for _, b in ipairs(PRIO[c]) do
+                            if palKnows(kingsPal, b) then plan[kingsPal][c] = b; break end
+                        end
+                    end
+                end
+            end
+
+            return plan, kingsPal, otherPal
+        end
+
+        local function applySmartIndividuals(list, plan, kingsPal, otherPal)
+            -- Clear old individuals for pals we can edit, then set new ones.
+            for _, n in ipairs(list) do
+                if canEdit(n) then clearNormalsQuiet(n) end
+            end
+            for c = 1, MAXC do
+                local members = classMembers(c)
+                if #members == 0 then -- skip
+                else
+                    local classBless = {}
+                    for _, n in ipairs(list) do classBless[n] = plan[n] and plan[n][c] or 0 end
+
+                    for _, m in ipairs(members) do
+                        local need = unitNeedBless(m.unit) -- 1 Wis or 2 Might
+                        if #list == 1 then
+                            local pal = list[1]
+                            local cb = classBless[pal] or 0
+                            -- Solo: Kings (or other) as class; individual for Might/Wisdom when different.
+                            if canEdit(pal) and palKnows(pal, need) and need ~= cb then
+                                setNormal(pal, c, m.name, need, true)
+                            end
+                        else
+                            -- Duo: Kings from kingsPal, Wis/Might class from otherPal.
+                            -- Individual when this player needs the opposite of otherPal's class bless.
+                            local secondary = otherPal and classBless[otherPal] or 0
+                            local giver = otherPal
+                            if giver and canEdit(giver) and need ~= secondary and palKnows(giver, need) then
+                                setNormal(giver, c, m.name, need, true)
+                            elseif kingsPal and canEdit(kingsPal) and need ~= (classBless[kingsPal] or 0)
+                                and need ~= secondary and palKnows(kingsPal, need) then
+                                -- Fallback if other can't cover.
+                                setNormal(kingsPal, c, m.name, need, true)
+                            end
                         end
                     end
                 end
             end
         end
-    end
 
-    local autoBusy = false
-    local function finishAuto(list, smart)
-        local plan, kingsPal, otherPal
-        if smart then
-            plan, kingsPal, otherPal = autoSmart(list)
-        else
-            plan = autoClassic(list)
-        end
-
-        local skipped = 0
-        for n, a in pairs(plan) do
-            if canEdit(n) then
-                for c = 1, MAXC do setAssign(n, c, a[c] or 0) end
+        local autoBusy = false
+        local function finishAuto(list, smart)
+            local plan, kingsPal, otherPal
+            if smart then
+                plan, kingsPal, otherPal = autoSmart(list)
             else
-                skipped = skipped + 1
+                plan = autoClassic(list)
             end
-        end
-        if smart then
-            applySmartIndividuals(list, plan, kingsPal, otherPal)
-        end
-        FF.print(skipped > 0
-            and ("Assigned; %d paladin(s) skipped (need lead/assist or Free Assignment)"):format(skipped)
-            or (smart and "Blessings assigned (smart: class + individuals by talent)" or "Blessings assigned"))
-        changed()
-        autoBusy = false
-    end
 
-    function M.Auto()
-        -- Data and messages only (no secure frames), so this also works in combat;
-        -- the buff helper's buttons pick the change up when combat ends.
-        if autoBusy then return end
-        refreshIdentity()
-        scanSelf()
-        rosterDirty = true
-        local list = activePals()
-        if #list == 0 then FF.print("No paladins found") return end
-
-        local smart = #list <= 2
-        wipe(needByKey)
-        local myKey = FF.UnitKey("player")
-        if myKey then needByKey[FF.CanonicalKey(myKey)] = myNeedBless() end
-
-        -- Smart Auto: ask Fresh Fixes peers for talent-tab Wis/Might, then assign.
-        if smart and IsInGroup() then
-            autoBusy = true
-            FF.Send("B", "Q", "GROUP")
-            C_Timer.After(0.55, function()
-                finishAuto(list, true)
-            end)
-            return
+            local skipped = 0
+            for n, a in pairs(plan) do
+                if canEdit(n) then
+                    for c = 1, MAXC do setAssign(n, c, a[c] or 0) end
+                else
+                    skipped = skipped + 1
+                end
+            end
+            if smart then
+                applySmartIndividuals(list, plan, kingsPal, otherPal)
+            end
+            FF.print(skipped > 0
+                and ("Assigned; %d paladin(s) skipped (need lead/assist or Free Assignment)"):format(skipped)
+                or (smart and "Blessings assigned (smart: class + individuals by talent)" or "Blessings assigned"))
+            changed()
+            autoBusy = false
         end
-        finishAuto(list, smart)
-    end
 
-    function M.Clear()
-        -- Match PallyPower: only non-instance lead/assist can CLEAR the raid.
-        if not inInstanceGroup() and isLead("player") then
-            for n in pairs(assign) do assign[n] = {} end
-            wipe(normal)
-            send("CLEAR")
-        elseif me then
-            for c = 1, MAXC do setAssign(me, c, 0) end
-            clearNormalsQuiet(me)
+        function M.Auto()
+            -- Data and messages only (no secure frames), so this also works in combat;
+            -- the buff helper's buttons pick the change up when combat ends.
+            if autoBusy then return end
+            refreshIdentity()
+            scanSelf()
+            rosterDirty = true
+            local list = activePals()
+            if #list == 0 then FF.print("No paladins found") return end
+
+            local smart = #list <= 2
+            wipe(needByKey)
+            local myKey = FF.UnitKey("player")
+            if myKey then needByKey[FF.CanonicalKey(myKey)] = myNeedBless() end
+
+            -- Smart Auto: ask Fresh Fixes peers for talent-tab Wis/Might, then assign.
+            if smart and IsInGroup() then
+                autoBusy = true
+                FF.Send("B", "Q", "GROUP")
+                C_Timer.After(0.55, function()
+                    finishAuto(list, true)
+                end)
+                return
+            end
+            finishAuto(list, smart)
         end
-        changed()
+
+        function M.Clear()
+            -- Match PallyPower: only non-instance lead/assist can CLEAR the raid.
+            if not inInstanceGroup() and isLead("player") then
+                for n in pairs(assign) do assign[n] = {} end
+                wipe(normal)
+                send("CLEAR")
+            elseif me then
+                for c = 1, MAXC do setAssign(me, c, 0) end
+                clearNormalsQuiet(me)
+            end
+            changed()
+        end
     end
 
     ---------------------------------------------------------------------------
