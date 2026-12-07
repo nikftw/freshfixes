@@ -506,15 +506,16 @@ FF.Init("Consumes", function()
         return list
     end
 
-    -- The slots to check and show (settings, healthstone only with a warlock)
-    local function wanted()
+    -- The slots to check and show (settings, healthstone only with a warlock;
+    -- sample = the preview, whose sample raid has one)
+    local function wanted(sample)
         local list = {}
         for _, s in ipairs(specSlots()) do
             if db[s.cat] then
                 list[#list + 1] = s
             end
         end
-        if db.healthstone and groupHasClass("WARLOCK") then
+        if db.healthstone and (sample or groupHasClass("WARLOCK")) then
             list[#list + 1] = HEALTHSTONE
         end
         return list
@@ -686,9 +687,9 @@ FF.Init("Consumes", function()
         return has, expiring, missingBuffs, low, states
     end
 
-    local function problems(states, missingBuffs, low)
+    local function problems(states, missingBuffs, low, sample)
         local out = {}
-        for _, s in ipairs(wanted()) do
+        for _, s in ipairs(wanted(sample)) do
             local st = states[s]
             if not st then
                 out[#out + 1] = s.kind == "carry" and (s.label .. " (none in bags)") or s.label
@@ -719,11 +720,15 @@ FF.Init("Consumes", function()
     -- Click bar: one button per slot you need and carry an item for
     ---------------------------------------------------------------------------
     local bar
+    -- Preview (settings page button): on, states = sample slot states, reports = sample
+    -- raid reports, silent = sample players with no report. Never touches the real data.
+    local pv = {}
 
     local function showBar(states)
-        if not db.bar or InCombatLockdown() then
-            return
+        if not db.bar or InCombatLockdown() or (pv.on and states ~= pv.states) then
+            return -- the preview owns the bar while it runs
         end
+        local sample = pv.on
         if not bar then
             bar = CreateFrame("Frame", "FreshFixesConsumeBar", UIParent)
             bar:SetSize(10, 40)
@@ -739,11 +744,11 @@ FF.Init("Consumes", function()
             bar.buttons = {}
         end
         local n = 0
-        for _, s in ipairs(wanted()) do
+        for _, s in ipairs(wanted(sample)) do
             local need = states[s] ~= "ok"
             if s.kind ~= "carry" and (need or db.barActive == "grey") then
                 for _, id in ipairs(s.items) do
-                    if itemCount(id) > 0 then
+                    if sample or itemCount(id) > 0 then
                         n = n + 1
                         local b = bar.buttons[n]
                         if not b then
@@ -765,17 +770,26 @@ FF.Init("Consumes", function()
                                 end
                                 local id = self.itemID
                                 local name = C_Item.GetItemNameByID(id) or ("Item " .. tostring(id))
+                                if self.sample then
+                                    FF.Tip(self, "Preview - clicking does nothing", name)
+                                    return
+                                end
                                 local count = C_Item.GetItemCount(id)
                                 FF.Tip(self, ("%d in bags - click to use"):format(count or 0), name)
+                            end)
+                            b:SetScript("PostClick", function(self, _, down)
+                                if self.sample and not down then
+                                    FF.print("Preview: this would use " .. itemName(self.itemID))
+                                end
                             end)
                             b:SetScript("OnLeave", FF.HideTip)
                             bar.buttons[n] = b
                         end
-                        b.itemID = id
+                        b.itemID, b.sample = id, sample
                         b.cap:SetText(s.short or s.label)
                         b.cap:SetShown(db.barLabel)
-                        if not need then
-                            b:SetAttribute("type", nil) -- buff is up: greyed out, does nothing
+                        if not need or sample then
+                            b:SetAttribute("type", nil) -- buff is up (or preview): does nothing
                         elseif s.kind == "weapon" or s.kind == "offhand" then
                             b:SetAttribute("type", "macro")
                             b:SetAttribute("macrotext", "/use item:" .. id .. "\n/use " .. (s.kind == "offhand" and 17 or 16))
@@ -788,7 +802,7 @@ FF.Init("Consumes", function()
                         b.tex:SetDesaturated(not need)
                         b.tex:SetAlpha(need and 1 or 0.45)
                         b.tick:SetShown(not need)
-                        b.count:SetText(itemCount(id))
+                        b.count:SetText(sample and (id % 7 + 2) or itemCount(id))
                         b:Show()
                         break
                     end
@@ -821,7 +835,7 @@ FF.Init("Consumes", function()
     end
 
     local function hideBar()
-        if bar and not InCombatLockdown() then
+        if bar and not InCombatLockdown() and not pv.on then
             bar:Hide()
         end
     end
@@ -883,7 +897,7 @@ FF.Init("Consumes", function()
     local function windowCats()
         local cats = {}
         for _, c in ipairs(CATS) do
-            if db[c.key] and (c.key ~= "healthstone" or groupHasClass("WARLOCK")) then
+            if db[c.key] and (c.key ~= "healthstone" or pv.on or groupHasClass("WARLOCK")) then
                 cats[#cats + 1] = c
             end
         end
@@ -896,13 +910,19 @@ FF.Init("Consumes", function()
             return
         end
         local cats, list, short = windowCats(), {}, 0
-        for _, u in ipairs(IsInGroup() and FF.GroupUnits() or { "player" }) do
-            local key = FF.UnitKey(u)
-            if key and not reports[key] then
-                list[#list + 1] = { name = UnitName(u) or "?", class = select(2, UnitClass(u)), none = true }
+        if pv.on then
+            for _, r in ipairs(pv.silent) do
+                list[#list + 1] = r
+            end
+        else
+            for _, u in ipairs(IsInGroup() and FF.GroupUnits() or { "player" }) do
+                local key = FF.UnitKey(u)
+                if key and not reports[key] then
+                    list[#list + 1] = { name = UnitName(u) or "?", class = select(2, UnitClass(u)), none = true }
+                end
             end
         end
-        for _, r in pairs(reports) do
+        for _, r in pairs(pv.on and pv.reports or reports) do
             r.missing = 0
             for _, cat in ipairs(cats) do
                 if not r.have:find(cat.flag, 1, true) then
@@ -1020,7 +1040,11 @@ FF.Init("Consumes", function()
     M.Listen = listen
 
     function M.RedrawBar()
-        if bar and bar:IsShown() and not InCombatLockdown() then
+        if pv.on then
+            if not InCombatLockdown() then
+                showBar(pv.states) -- settings changed during the preview: redraw it
+            end
+        elseif bar and bar:IsShown() and not InCombatLockdown() then
             check(true)
         end
     end
@@ -1071,6 +1095,117 @@ FF.Init("Consumes", function()
             end)
         end
     end)
+
+    ---------------------------------------------------------------------------
+    -- Preview (settings page button): the click bar, the missing alert and the
+    -- raid check window as your settings draw them, with sample data
+    ---------------------------------------------------------------------------
+    do
+        -- name, class, have, expiring (nil have = no report)
+        local SAMPLE = {
+            { "Thalgrim", "WARRIOR", "FEDWOH", "" },
+            { "Brakka", "ROGUE", "FEWO", "D" },
+            { "Elowen", "PRIEST", "FEDOH", "" },
+            { "Morvath", "WARLOCK", "EDWH", "" },
+            { "Sylvara", "MAGE", "EDWOH", "F" },
+            { "Doranth", "PALADIN", "DW", "" },
+            { "Kessra", "HUNTER", "FEDWOH", "" },
+            { "Fenwick", "DRUID" },
+        }
+
+        -- The real bar back as it was (waits for the end of combat)
+        local function restoreBar()
+            if InCombatLockdown() then
+                return
+            end
+            pv.restore = false
+            if bar then
+                bar:Hide()
+                if pv.barWas or (db.barMode == "always" and db.bar) then
+                    check(true)
+                    if db.barMode ~= "always" then
+                        C_Timer.After(db.barSeconds, hideBar)
+                    end
+                end
+            end
+        end
+        FF.On("PLAYER_REGEN_ENABLED", function()
+            if pv.restore then
+                restoreBar()
+            end
+        end)
+
+        local function stop()
+            if not pv.on then
+                return
+            end
+            if pv.timer then
+                pv.timer:Cancel()
+            end
+            pv.on, pv.timer, pv.restore = false, nil, true
+            restoreBar()
+            if win then
+                if pv.winWas then
+                    M.RefreshWindow()
+                else
+                    win:Hide()
+                end
+            end
+            FF.print("Consumes preview hidden")
+        end
+
+        function M.Preview()
+            if pv.on then
+                stop()
+                return
+            end
+            local any = false
+            for _, c in ipairs(CATS) do
+                any = any or db[c.key]
+            end
+            if not any then
+                FF.print('Nothing to preview: turn on at least one category under "What to check"')
+                return
+            end
+            pv.on, pv.restore = true, false
+            pv.barWas, pv.winWas = bar and bar:IsShown(), win and win:IsShown()
+            pv.reports, pv.silent = {}, {}
+            for _, p in ipairs(SAMPLE) do
+                if p[3] then
+                    pv.reports[#pv.reports + 1] = { name = p[1], class = p[2], have = p[3], expiring = p[4] }
+                else
+                    pv.silent[#pv.silent + 1] = { name = p[1], class = p[2], none = true }
+                end
+            end
+            -- your slots in turn: missing, expiring, up
+            pv.states = {}
+            for i, s in ipairs(wanted(true)) do
+                pv.states[s] = (i % 3 == 2 and "exp") or (i % 3 == 0 and "ok") or nil
+            end
+            if db.bar then
+                if InCombatLockdown() then
+                    FF.print("Can't preview the consumables bar in combat")
+                else
+                    showBar(pv.states)
+                end
+            end
+            if db.raidWarning then
+                local list = problems(pv.states, db.raidBuffs and { "Mark of the Wild" } or nil,
+                    db.durability and math.max(1, db.minDurability - 7) or nil, true)
+                if #list > 0 then
+                    FF.Alert("Missing: " .. table.concat(list, ", "))
+                end
+            end
+            if not win then
+                win = FF.ListWindow("ConsumesCheck", "Raid Consumes", 260, 41)
+                win.rightWidth = 52
+            end
+            win:Show()
+            M.RefreshWindow()
+            pv.timer = C_Timer.NewTimer(30, stop)
+            FF.print("Consumes preview for 30s, press Preview again to hide")
+        end
+    end
 
     ---------------------------------------------------------------------------
     -- Your list: a copy of the template, made the first time you edit it
