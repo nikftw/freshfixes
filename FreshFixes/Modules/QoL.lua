@@ -63,8 +63,13 @@ FF.Init("QoL", function()
                 end
                 return
             end
-            useItem(q[1], q[2])
-            sold = sold + 1
+            -- Bags can change between sales: only sell if the slot still
+            -- holds a grey item.
+            local quality, noValue, locked = slotInfo(q[1], q[2])
+            if quality == 0 and not noValue and not locked then
+                useItem(q[1], q[2])
+                sold = sold + 1
+            end
             C_Timer.After(0.15, nextItem)
         end
         nextItem()
@@ -83,18 +88,37 @@ FF.Init("QoL", function()
             local limit = GetGuildBankWithdrawMoney and GetGuildBankWithdrawMoney()
             useGuild = limit == -1 or (limit and limit >= cost)
         end
+        local function own()
+            local left, still = GetRepairAllCost()
+            if not still or not left or left <= 0 then
+                return
+            end
+            if GetMoney() >= left then
+                RepairAllItems()
+                if db.repairSummary then
+                    FF.print("Repaired:", FF.Money(left))
+                end
+            else
+                FF.print("Not enough gold to repair")
+            end
+        end
         if useGuild then
             RepairAllItems(true)
-            if db.repairSummary then
-                FF.print("Repaired (guild):", FF.Money(cost))
-            end
-        elseif GetMoney() >= cost then
-            RepairAllItems()
-            if db.repairSummary then
-                FF.print("Repaired:", FF.Money(cost))
-            end
+            -- The guild bank itself can be short; if nothing was repaired,
+            -- pay from your own gold instead.
+            C_Timer.After(0.5, function()
+                if not MerchantFrame:IsShown() then
+                    return
+                end
+                local left, still = GetRepairAllCost()
+                if still and left and left > 0 then
+                    own()
+                elseif db.repairSummary then
+                    FF.print("Repaired (guild):", FF.Money(cost))
+                end
+            end)
         else
-            FF.print("Not enough gold to repair")
+            own()
         end
     end
 
@@ -129,24 +153,48 @@ FF.Init("QoL", function()
     ---------------------------------------------------------------------------
     -- Popups: duels, invites, summons, resurrects
     ---------------------------------------------------------------------------
+    -- Hide a game popup now and again next frame: our handler can run before
+    -- the game has shown it. PARTY_INVITE's OnHide declines the invite unless
+    -- the dialog is marked accepted, so mark it when we accepted.
+    local function hidePopup(which, accepted)
+        local function hide()
+            if accepted and StaticPopup_FindVisible then
+                local dialog = StaticPopup_FindVisible(which)
+                if dialog then
+                    dialog.inviteAccepted = 1
+                end
+            end
+            StaticPopup_Hide(which)
+        end
+        hide()
+        C_Timer.After(0, hide)
+    end
+    M.HidePopup = hidePopup
+
     on("DUEL_REQUESTED", function() return db.declineDuels end, function(_, name)
         if db.declineDuels and not FF.IsFriendOrGuild(name) then
             CancelDuel()
-            StaticPopup_Hide("DUEL_REQUESTED")
+            hidePopup("DUEL_REQUESTED")
         end
     end)
 
+    -- Guild invites use GuildInviteFrame, not a StaticPopup; hiding it
+    -- declines too.
     on("GUILD_INVITE_REQUEST", function() return db.declineGuildInvites end, function()
         if db.declineGuildInvites then
             DeclineGuild()
-            StaticPopup_Hide("GUILD_INVITE")
+            C_Timer.After(0, function()
+                if GuildInviteFrame and GuildInviteFrame:IsShown() then
+                    GuildInviteFrame:Hide()
+                end
+            end)
         end
     end)
 
     on("PARTY_INVITE_REQUEST", function() return db.acceptGroupInvites end, function(_, name)
         if db.acceptGroupInvites and FF.readable(name) and FF.IsFriendOrGuild(name) then
             AcceptGroup()
-            StaticPopup_Hide("PARTY_INVITE")
+            hidePopup("PARTY_INVITE", true)
         end
     end)
 
@@ -155,7 +203,9 @@ FF.Init("QoL", function()
             return
         end
         C_Timer.After(1, function()
-            if not InCombatLockdown() and not UnitAffectingCombat("player") then
+            local pending = not (C_SummonInfo and C_SummonInfo.GetSummonConfirmTimeLeft)
+                or (C_SummonInfo.GetSummonConfirmTimeLeft() or 0) > 0
+            if pending and not InCombatLockdown() and not UnitAffectingCombat("player") then
                 if C_SummonInfo and C_SummonInfo.ConfirmSummon then
                     C_SummonInfo.ConfirmSummon()
                 elseif ConfirmSummon then
@@ -166,20 +216,35 @@ FF.Init("QoL", function()
         end)
     end)
 
+    -- The game won't take a resurrect until the corpse recovery delay is up.
+    local function acceptRes()
+        if not db.acceptResurrect or (IsEncounterInProgress and IsEncounterInProgress()) then
+            return
+        end
+        AcceptResurrect()
+        StaticPopup_Hide("RESURRECT")
+        StaticPopup_Hide("RESURRECT_NO_SICKNESS")
+        StaticPopup_Hide("RESURRECT_NO_TIMER")
+    end
+
     on("RESURRECT_REQUEST", function() return db.acceptResurrect end, function()
-        if db.acceptResurrect and not (IsEncounterInProgress and IsEncounterInProgress()) then
-            AcceptResurrect()
-            StaticPopup_Hide("RESURRECT")
-            StaticPopup_Hide("RESURRECT_NO_SICKNESS")
-            StaticPopup_Hide("RESURRECT_NO_TIMER")
+        local delay = GetCorpseRecoveryDelay and GetCorpseRecoveryDelay() or 0
+        if delay > 0 then
+            C_Timer.After(delay + 0.2, acceptRes)
+        else
+            C_Timer.After(0, acceptRes)
         end
     end)
 
     on("PLAYER_DEAD", function() return db.autoReleasePvP end, function()
-        if db.autoReleasePvP then
+        if db.autoReleasePvP and not (HasSoulstone and HasSoulstone()) then
             local _, instanceType = IsInInstance()
             if instanceType == "pvp" then
-                C_Timer.After(0.5, RepopMe)
+                C_Timer.After(0.5, function()
+                    if UnitIsDead("player") and not UnitIsGhost("player") then
+                        RepopMe()
+                    end
+                end)
             end
         end
     end)
@@ -189,12 +254,31 @@ FF.Init("QoL", function()
     ---------------------------------------------------------------------------
     local Gossip = C_GossipInfo
     on("QUEST_DETAIL", function() return db.autoQuests end, function()
-        if db.autoQuests and not IsShiftKeyDown() then
-            AcceptQuest()
+        if not db.autoQuests or IsShiftKeyDown() then
+            return
         end
+        -- Leave to the player: quests that flag you for PvP, and quests
+        -- shared by players who aren't friends or guild.
+        if QuestFlagsPVP and QuestFlagsPVP() then
+            return
+        end
+        local fromPlayer = UnitIsPlayer("npc")
+        if FF.readable(fromPlayer) and fromPlayer and not FF.IsFriendOrGuild(UnitName("npc")) then
+            return
+        end
+        if QuestGetAutoAccept and QuestGetAutoAccept() then
+            -- Already accepted by the game; the Accept button only acknowledges.
+            if AcknowledgeAutoAcceptQuest and not (QuestIsFromAreaTrigger and QuestIsFromAreaTrigger()) then
+                AcknowledgeAutoAcceptQuest()
+            end
+            return
+        end
+        AcceptQuest()
     end)
     on("QUEST_PROGRESS", function() return db.autoQuests end, function()
-        if db.autoQuests and not IsShiftKeyDown() and IsQuestCompletable() then
+        -- Quests that take gold are left to the player
+        if db.autoQuests and not IsShiftKeyDown() and IsQuestCompletable()
+            and not (GetQuestMoneyToGet and GetQuestMoneyToGet() > 0) then
             CompleteQuest()
         end
     end)
@@ -220,11 +304,17 @@ FF.Init("QoL", function()
                 return
             end
         end
-        if db.skipGossip then
+        -- Never in dungeons/raids: a lone gossip option there often starts a
+        -- boss or event (Hyjal Summit and the like).
+        local _, instanceType = IsInInstance()
+        if db.skipGossip and instanceType ~= "party" and instanceType ~= "raid"
+            and not (Gossip.ForceGossip and Gossip.ForceGossip()) then
             local options = Gossip.GetOptions and Gossip.GetOptions() or {}
             local active = Gossip.GetActiveQuests and Gossip.GetActiveQuests() or {}
             local available = Gossip.GetAvailableQuests and Gossip.GetAvailableQuests() or {}
-            if #options == 1 and #active == 0 and #available == 0 and options[1].gossipOptionID then
+            -- selectOptionWhenOnlyOption: the game picks it itself
+            if #options == 1 and #active == 0 and #available == 0 and options[1].gossipOptionID
+                and not options[1].selectOptionWhenOnlyOption then
                 Gossip.SelectOption(options[1].gossipOptionID)
             end
         end
@@ -250,33 +340,52 @@ FF.Init("QoL", function()
         end
     end
 
-    local function applyGryphons()
-        local show = not db.hideGryphons
-        if MainMenuBar and MainMenuBar.EndCaps then
-            MainMenuBar.EndCaps:SetShown(show)
-        end
-        if MainMenuBarLeftEndCap then
-            MainMenuBarLeftEndCap:SetShown(show)
-            MainMenuBarRightEndCap:SetShown(show)
+    -- Forever's bar is MainActionBar; the game re-shows its EndCaps from
+    -- UpdateEndCaps (login, Edit Mode), so hide again after it.
+    local function hideEndCaps(bar)
+        local caps = bar and bar.EndCaps
+        if caps and db.hideGryphons and not (InCombatLockdown() and caps:IsProtected()) then
+            caps:Hide()
         end
     end
 
-    -- Typing DELETE for good items
-    local function hookDelete()
-        local d = StaticPopupDialogs.DELETE_GOOD_ITEM
-        if d and not d.ffHooked then
-            d.ffHooked = true
-            local orig = d.OnShow
-            d.OnShow = function(self, ...)
-                if orig then
-                    orig(self, ...)
-                end
-                local box = self.editBox or self.EditBox
-                if db.easyDelete and box then
-                    box:SetText(DELETE_ITEM_CONFIRM_STRING)
-                end
+    local function applyGryphons()
+        local show = not db.hideGryphons
+        for _, bar in pairs({ MainActionBar or false, MainMenuBar or false }) do
+            -- Only undo our own hiding; otherwise the game decides
+            if bar and bar.EndCaps and (not show or M.capsHidden)
+                and not (InCombatLockdown() and bar.EndCaps:IsProtected()) then
+                bar.EndCaps:SetShown(show and not bar.hideBarArt)
+            end
+            if bar and bar.UpdateEndCaps and not bar.ffEndCapHook then
+                bar.ffEndCapHook = true
+                hooksecurefunc(bar, "UpdateEndCaps", hideEndCaps)
             end
         end
+        if MainMenuBarLeftEndCap and (not show or M.capsHidden) then
+            MainMenuBarLeftEndCap:SetShown(show)
+            MainMenuBarRightEndCap:SetShown(show)
+        end
+        M.capsHidden = not show
+    end
+
+    -- Typing DELETE for good items: fill the box after the game shows the
+    -- dialog (a secure post-hook; the dialog's own OnShow is left alone).
+    local function hookDelete()
+        if M.deleteHooked or not StaticPopup_FindVisible then
+            return
+        end
+        M.deleteHooked = true
+        hooksecurefunc("StaticPopup_Show", function(which)
+            if which ~= "DELETE_GOOD_ITEM" or not db.easyDelete then
+                return
+            end
+            local dialog = StaticPopup_FindVisible(which)
+            local box = dialog and (dialog.GetEditBox and dialog:GetEditBox() or dialog.editBox or dialog.EditBox)
+            if box and DELETE_ITEM_CONFIRM_STRING then
+                box:SetText(DELETE_ITEM_CONFIRM_STRING)
+            end
+        end)
     end
 
     FF.On("FF_READY", function()

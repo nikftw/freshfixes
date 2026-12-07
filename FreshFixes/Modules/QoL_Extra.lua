@@ -29,7 +29,9 @@ FF.Init("QoL", function()
     ---------------------------------------------------------------------------
     -- Whisper-keyword invites
     M.On("CHAT_MSG_WHISPER", function() return db.inviteWord end, function(_, msg, author)
-        if not (readable(msg) and readable(author)) or msg:lower():match("^%s*(.-)%s*$") ~= db.keyword:lower() then
+        local keyword = type(db.keyword) == "string" and db.keyword:match("^%s*(.-)%s*$"):lower() or ""
+        if keyword == "" or not (readable(msg) and readable(author))
+            or msg:lower():match("^%s*(.-)%s*$") ~= keyword then
             return
         end
         if IsInGroup() and not (UnitIsGroupLeader("player") or UnitIsGroupAssistant("player")) then
@@ -38,7 +40,12 @@ FF.Init("QoL", function()
         if db.inviteGuildOnly and not FF.GuildMember(author) then
             return
         end
-        if IsInGroup() and not IsInRaid() and GetNumGroupMembers() >= 5 and UnitIsGroupLeader("player") then
+        if IsInRaid() and GetNumGroupMembers() >= (MAX_RAID_MEMBERS or 40) then
+            return
+        end
+        -- ConvertToRaid is restricted; in combat the invite itself asks to convert
+        if IsInGroup() and not IsInRaid() and GetNumGroupMembers() >= 5 and UnitIsGroupLeader("player")
+            and not InCombatLockdown() then
             C_PartyInfo.ConvertToRaid()
         end
         C_PartyInfo.InviteUnit(author)
@@ -47,24 +54,34 @@ FF.Init("QoL", function()
     M.On("PARTY_INVITE_REQUEST", function() return db.blockPartyInvites end, function(_, name)
         if db.blockPartyInvites and not FF.IsFriendOrGuild(name) then
             DeclineGroup()
-            StaticPopup_Hide("PARTY_INVITE")
+            M.HidePopup("PARTY_INVITE")
         end
     end)
 
+    -- Invite info lives in C_BattleNet on Forever; BNGetFriendInviteInfo is
+    -- only a deprecated shim.
     M.On("BN_FRIEND_INVITE_ADDED", function() return db.blockFriendRequests end, function()
-        if not db.blockFriendRequests or not BNGetNumFriendInvites then
+        if not db.blockFriendRequests or not BNGetNumFriendInvites or not BNDeclineFriendInvite then
             return
         end
         for i = BNGetNumFriendInvites(), 1, -1 do
-            local id = BNGetFriendInviteInfo(i)
-            if id then
+            local id
+            if C_BattleNet and C_BattleNet.GetFriendInviteInfo then
+                local info = C_BattleNet.GetFriendInviteInfo(i)
+                id = info and info.inviteID
+            elseif BNGetFriendInviteInfo then
+                id = BNGetFriendInviteInfo(i)
+            end
+            if readable(id) and id then
                 BNDeclineFriendInvite(id)
             end
         end
     end)
 
     M.On("QUEST_DETAIL", function() return db.blockSharedQuests end, function()
-        if db.blockSharedQuests and UnitIsPlayer("npc") and not FF.IsFriendOrGuild(UnitName("npc")) then
+        local fromPlayer = UnitIsPlayer("npc")
+        if db.blockSharedQuests and readable(fromPlayer) and fromPlayer
+            and not FF.IsFriendOrGuild(UnitName("npc")) then
             DeclineQuest()
         end
     end)
@@ -147,16 +164,20 @@ FF.Init("QoL", function()
         applyButtonText()
     end
 
-    -- Talking head: close it as soon as it opens
-    M.On("TALKINGHEAD_REQUESTED", function() return db.hideTalkingHead end, function()
-        if db.hideTalkingHead and TalkingHeadFrame then
-            if TalkingHeadFrame.CloseImmediately then
-                TalkingHeadFrame:CloseImmediately()
-            else
-                TalkingHeadFrame:Hide()
-            end
+    -- Talking head: close it right after the game starts playing it (our
+    -- event handler could run before the game's and close nothing).
+    local function hookTalkingHead()
+        local f = TalkingHeadFrame
+        if not f or f.ffHooked or not f.PlayCurrent or not f.CloseImmediately then
+            return
         end
-    end)
+        f.ffHooked = true
+        hooksecurefunc(f, "PlayCurrent", function(self)
+            if db.hideTalkingHead then
+                self:CloseImmediately()
+            end
+        end)
+    end
 
     ---------------------------------------------------------------------------
     -- Tooltip: guild rank, unit's target, hide world units in combat
@@ -256,23 +277,41 @@ FF.Init("QoL", function()
         end
     end)
 
-    -- Escape skips cinematics without the "are you sure" prompt
+    -- Escape skips cinematics without the "are you sure" prompt. Only real
+    -- cinematics: vehicle/scene "cinematics" are left to the game's dialog.
+    -- StopCinematic is what the dialog's confirm button ends up calling; we
+    -- call it directly instead of clicking the Blizzard button.
+    local function isEscape(key)
+        return key == "ESCAPE" or GetBindingFromClick(key) == "TOGGLEGAMEMENU"
+    end
+
     local function hookMovies()
         if CinematicFrame and not CinematicFrame.ffHooked then
             CinematicFrame.ffHooked = true
-            CinematicFrame:HookScript("OnKeyDown", function(_, key)
-                if db.fasterMovieSkip and key == "ESCAPE" and CinematicFrame:IsShown()
-                    and CinematicFrame.closeDialog and CinematicFrame.closeDialog.confirmButton then
-                    CinematicFrame.closeDialog:Hide()
-                    CinematicFrame.closeDialog.confirmButton:Click()
+            CinematicFrame:HookScript("OnKeyDown", function(self, key)
+                if db.fasterMovieSkip and isEscape(key) and self:IsShown() and self.isRealCinematic
+                    and StopCinematic then
+                    if self.closeDialog then
+                        self.closeDialog:Hide()
+                    end
+                    StopCinematic()
                 end
             end)
         end
         if MovieFrame and not MovieFrame.ffHooked then
             MovieFrame.ffHooked = true
             MovieFrame:HookScript("OnKeyUp", function(self, key)
-                if db.fasterMovieSkip and key == "ESCAPE" and self:IsShown() and self.StopMovie then
-                    self:StopMovie()
+                if db.fasterMovieSkip and isEscape(key) and self:IsShown() then
+                    if self.CloseDialog then
+                        self.CloseDialog:Hide()
+                    end
+                    -- FinishMovie is what the dialog's confirm button runs
+                    -- (stop, hide, give the UI back)
+                    if self.FinishMovie then
+                        self:FinishMovie()
+                    elseif self.StopMovie then
+                        self:StopMovie()
+                    end
                 end
             end)
         end
@@ -380,6 +419,7 @@ FF.Init("QoL", function()
         applyFrames()
         applySystem()
         hookMovies()
+        hookTalkingHead()
         hookTrainer()
         placeTrainAll()
     end)
