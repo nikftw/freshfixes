@@ -2,7 +2,7 @@ local _, FF = ...
 local M = FF.Module("Consumes")
 
 -- Ready check consumables (Nova Consumes / Northern Sky style):
---   * checks the flask, elixirs, food, weapon buffs, potions and other buffs
+--   * checks the flask, elixirs, food, weapon buffs and other buffs
 --     your class/spec should have (and expiring ones), healthstone,
 --     missing raid buffs and durability
 --   * shows a clickable bar of the consumables you carry so one click rebuffs
@@ -11,7 +11,7 @@ local M = FF.Module("Consumes")
 FF.Init("Consumes", function()
     local readable = FF.readable
     local db = FF.DB("consumes", {
-        flask = true, elixir = true, food = true, weapon = true, potion = true, other = false, healthstone = true,
+        flask = true, elixir = true, food = true, weapon = true, other = false, healthstone = true,
         raidBuffs = true, durability = true, bar = true,
         onReadyCheck = true, onRaidZone = true, raidTimer = false, raidInterval = 120, barTips = false,
         minMinutes = 5, minDurability = 30,
@@ -24,6 +24,25 @@ FF.Init("Consumes", function()
     -- [class][spec key] = { { t = line type, items = { itemID, ... }, buffs = { spellID or "name", ... } }, ... }
     db.lists = db.lists or {}
     db.migrated = db.migrated or {} -- [class] = true once the old custom fields were moved into lists
+    db.potion = nil
+    -- Potions and runes are no longer tracked: drop them from edited lists too
+    for _, specs in pairs(db.lists) do
+        for _, lines in pairs(specs) do
+            for i = #lines, 1, -1 do
+                local l = lines[i]
+                if l.items then
+                    for j = #l.items, 1, -1 do
+                        if l.items[j] == 20520 or l.items[j] == 12662 then
+                            table.remove(l.items, j)
+                        end
+                    end
+                end
+                if l.t == "potion" or (l.t == "carry" and #(l.items or {}) == 0) then
+                    table.remove(lines, i)
+                end
+            end
+        end
+    end
     local myClass = select(2, UnitClass("player"))
 
     ---------------------------------------------------------------------------
@@ -98,13 +117,6 @@ FF.Init("Consumes", function()
         { "Major Spellstone", 13603 },
         { "Instant Poison VI", 8928 },
         { "Deadly Poison V", 20844 },
-        "potion",
-        { "Mighty Rage Potion", 13442 },
-        { "Major Frenzy Potion", 250943 },
-        { "Greater Stoneshield Potion", 13455 },
-        { "Major Spellblasting Potion", 250937 },
-        { "Major Mana Potion", 13444 },
-        { "Caustic Smog Potion", 250951 },
         "other",
         { "R.O.I.D.S.", 8410, 10667 },
         { "Lung Juice Cocktail", 8411, 10668 },
@@ -115,8 +127,6 @@ FF.Init("Consumes", function()
         { "Distilled Firewater", 246948, 17038 },
         { "Thistle Tea", 7676 },
         { "Mana Ruby", 8008 },
-        { "Dark Rune", 20520 },
-        { "Demonic Rune", 12662 },
     }
     local ITEM, BYID, POOL = {}, {}, {} -- name -> itemID; itemID -> { name, spell }; group -> { itemID, ... }
     do
@@ -139,7 +149,7 @@ FF.Init("Consumes", function()
     -- line counts and the click bar offers the first one you carry. Settings
     -- copy a template into db.lists when you edit it, so these stay intact.
     -- Line types: flask, elixir, food (any Well Fed counts), weapon, offhand
-    -- (only with an off-hand weapon), potion (carry one), buff (other buff),
+    -- (only with an off-hand weapon), buff (other buff),
     -- carry (other item to have in your bags).
     ---------------------------------------------------------------------------
     -- Lines several specs share
@@ -161,12 +171,9 @@ FF.Init("Consumes", function()
         stoneOH = { "offhand", "Elemental Sharpening Stone", "Dense Sharpening Stone", "Dense Weightstone" },
         oil = { "weapon", "Brilliant Wizard Oil", "Wizard Oil" },
         healOil = { "weapon", "Brilliant Wizard Oil", "Wizard Oil", "Brilliant Mana Oil", "Lesser Mana Oil" },
-        manaPot = { "potion", "Major Mana Potion" },
-        roids = { "buff", "R.O.I.D.S." },
         ap = { "buff", "Juju Might", "Winterfall Firewater", "Distilled Firewater" },
         scorpok = { "buff", "Ground Scorpok Assay" },
         cortex = { "buff", "Cerebral Cortex Compound" },
-        runes = { "carry", "Dark Rune", "Demonic Rune" },
     }
 
     -- tab = talent tab that makes this spec when auto-detecting; tank = only
@@ -176,14 +183,14 @@ FF.Init("Consumes", function()
             { key = "arms", name = "Arms", role = "Melee DPS", tab = 1,
                 { "flask", "Flask of Natural Aggression", "Flask of Natural Precision" }, S.agi, S.str,
                 { "food", "Smoked Desert Dumplings", "Bear Bruscitti", "Steaming Stag Steak", "Poached Sunscale Salmon", "Mightfish Steak" },
-                S.stone, S.stoneOH, { "potion", "Mighty Rage Potion", "Major Frenzy Potion" }, S.roids, S.ap },
+                S.stone, S.stoneOH, S.roids, S.ap },
             { key = "fury", name = "Fury", role = "Melee DPS", tab = 2,
                 { "flask", "Flask of Natural Aggression", "Flask of Natural Precision" }, S.agi, S.str,
                 { "food", "Smoked Desert Dumplings", "Bear Bruscitti", "Steaming Stag Steak", "Poached Sunscale Salmon", "Mightfish Steak" },
-                S.stone, S.stoneOH, { "potion", "Mighty Rage Potion", "Major Frenzy Potion" }, S.roids, S.ap },
+                S.stone, S.stoneOH, S.roids, S.ap },
             { key = "prot", name = "Protection", role = "Tank", tab = 3,
-                { "flask", "Flask of the Titans", "Flask of Natural Precision" }, S.agi, S.tankHp, S.str, S.tankFood,
-                S.stone, { "potion", "Greater Stoneshield Potion", "Mighty Rage Potion" }, { "buff", "Lung Juice Cocktail" }, S.ap },
+                { "flask", "Flask of the Titans" }, S.agi, S.tankHp, S.str, S.tankFood,
+                S.stone, { "buff", "Lung Juice Cocktail" }, S.ap },
         },
         ROGUE = {
             { key = "assassination", name = "Assassination", role = "Melee DPS", tab = 1,
@@ -191,122 +198,113 @@ FF.Init("Consumes", function()
                 { "food", "Flank au Poivre", "Swiftstrike Steak", "Poached Sunscale Salmon", "Mightfish Steak" },
                 { "weapon", "Instant Poison VI", "Dense Sharpening Stone", "Elemental Sharpening Stone" },
                 { "offhand", "Deadly Poison V", "Dense Sharpening Stone", "Elemental Sharpening Stone" },
-                { "potion", "Major Frenzy Potion", "Caustic Smog Potion" }, { "carry", "Thistle Tea" }, S.ap, S.scorpok },
+                { "carry", "Thistle Tea" }, S.ap, S.scorpok },
             { key = "combat", name = "Combat", role = "Melee DPS", tab = 2,
                 { "flask", "Flask of Natural Precision", "Flask of Natural Aggression" }, S.agi, S.str,
                 { "food", "Poached Sunscale Salmon", "Mightfish Steak", "Flank au Poivre", "Swiftstrike Steak" },
                 { "weapon", "Instant Poison VI", "Elemental Sharpening Stone", "Dense Sharpening Stone" },
                 { "offhand", "Deadly Poison V", "Elemental Sharpening Stone", "Dense Sharpening Stone" },
-                { "potion", "Major Frenzy Potion", "Caustic Smog Potion" }, { "carry", "Thistle Tea" }, S.ap, S.scorpok },
+                { "carry", "Thistle Tea" }, S.ap, S.scorpok },
             { key = "subtlety", name = "Subtlety", role = "Melee DPS", tab = 3,
                 { "flask", "Flask of Natural Precision", "Flask of Natural Aggression" }, S.agi, S.str,
                 { "food", "Poached Sunscale Salmon", "Mightfish Steak", "Flank au Poivre", "Swiftstrike Steak" },
                 { "weapon", "Instant Poison VI", "Dense Sharpening Stone", "Elemental Sharpening Stone" },
                 { "offhand", "Deadly Poison V", "Dense Sharpening Stone", "Elemental Sharpening Stone" },
-                { "potion", "Major Frenzy Potion", "Caustic Smog Potion" }, { "carry", "Thistle Tea" }, S.ap, S.scorpok },
+                { "carry", "Thistle Tea" }, S.ap, S.scorpok },
         },
         HUNTER = {
             { key = "bm", name = "Beast Mastery", role = "Ranged DPS", tab = 1,
                 { "flask", "Flask of Natural Aggression", "Flask of Natural Precision" }, S.agi, S.str, S.mageblood,
                 { "food", "Flank au Poivre", "Swiftstrike Steak", "Jungle Stew", "Tender Wolf Steak" },
-                { "weapon", "Lesser Mana Oil" }, { "potion", "Major Frenzy Potion", "Caustic Smog Potion" }, S.ap, S.scorpok, S.runes },
+                { "weapon", "Lesser Mana Oil" }, S.ap, S.scorpok },
             { key = "mm", name = "Marksmanship", role = "Ranged DPS", tab = 2,
                 { "flask", "Flask of Natural Aggression", "Flask of Natural Precision" }, S.agi, S.str, S.mageblood,
                 { "food", "Flank au Poivre", "Swiftstrike Steak", "Jungle Stew", "Tender Wolf Steak" },
-                { "weapon", "Lesser Mana Oil" }, { "potion", "Major Frenzy Potion", "Caustic Smog Potion" }, S.ap, S.scorpok, S.runes },
+                { "weapon", "Lesser Mana Oil" }, S.ap, S.scorpok },
             { key = "survival", name = "Survival", role = "Melee / Ranged DPS", tab = 3,
                 { "flask", "Flask of Natural Aggression", "Flask of Natural Precision" }, S.agi, S.str, S.mageblood, S.spell, S.fire,
                 { "food", "Flank au Poivre", "Swiftstrike Steak", "Poached Sunscale Salmon", "Mightfish Steak" },
                 { "weapon", "Elemental Sharpening Stone", "Dense Sharpening Stone" },
                 { "offhand", "Dense Sharpening Stone", "Elemental Sharpening Stone" },
-                { "potion", "Major Frenzy Potion", "Caustic Smog Potion" }, S.ap, S.scorpok, S.runes },
+                S.ap, S.scorpok },
         },
         MAGE = {
             { key = "arcane", name = "Arcane", role = "Caster DPS", tab = 1,
                 { "flask", "Flask of Supreme Power" }, S.spell, S.mageblood, S.crit, S.casterFood,
                 { "weapon", "Brilliant Wizard Oil", "Wizard Oil", "Scroll of Imbue Precision" },
-                { "potion", "Major Mana Potion", "Major Spellblasting Potion" }, { "carry", "Mana Ruby" }, S.cortex },
+                { "carry", "Mana Ruby" }, S.cortex },
             { key = "fire", name = "Fire", role = "Caster DPS", tab = 2,
                 { "flask", "Flask of Supreme Power" }, S.spell, S.fire, S.mageblood, S.crit, S.casterFood,
                 { "weapon", "Brilliant Wizard Oil", "Wizard Oil", "Scroll of Imbue Precision" },
-                { "potion", "Major Spellblasting Potion", "Major Mana Potion" }, { "carry", "Mana Ruby" }, S.cortex },
+                { "carry", "Mana Ruby" }, S.cortex },
             { key = "frost", name = "Frost", role = "Caster DPS", tab = 3,
                 { "flask", "Flask of Supreme Power" }, S.spell, { "elixir", "Elixir of Frost Power" }, S.mageblood, S.crit, S.casterFood,
                 { "weapon", "Brilliant Wizard Oil", "Wizard Oil", "Scroll of Imbue Precision" },
-                { "potion", "Major Spellblasting Potion", "Major Mana Potion" }, { "carry", "Mana Ruby" }, S.cortex },
+                { "carry", "Mana Ruby" }, S.cortex },
         },
         WARLOCK = {
             { key = "affliction", name = "Affliction", role = "Caster DPS", tab = 1,
                 { "flask", "Flask of Supreme Power" }, S.spell, S.shadow, S.mageblood, S.crit, S.casterFood,
-                { "weapon", "Brilliant Wizard Oil", "Wizard Oil", "Major Spellstone" },
-                { "potion", "Major Spellblasting Potion", "Major Mana Potion" }, S.runes, S.cortex },
+                { "weapon", "Brilliant Wizard Oil", "Wizard Oil", "Major Spellstone" }, S.cortex },
             { key = "demonology", name = "Demonology", role = "Caster DPS", tab = 2,
                 { "flask", "Flask of Supreme Power" }, S.spell, S.shadow, S.fire, S.mageblood, S.crit, S.casterFood,
-                { "weapon", "Brilliant Wizard Oil", "Wizard Oil", "Major Firestone" },
-                { "potion", "Major Spellblasting Potion", "Major Mana Potion" }, S.runes, S.cortex },
+                { "weapon", "Brilliant Wizard Oil", "Wizard Oil", "Major Firestone" }, S.cortex },
             { key = "destruction", name = "Destruction", role = "Caster DPS", tab = 3,
-                { "flask", "Flask of Supreme Power" }, S.spell, S.shadow, S.mageblood, S.crit, S.casterFood, S.oil,
-                { "potion", "Major Spellblasting Potion", "Major Mana Potion" }, S.runes, S.cortex },
+                { "flask", "Flask of Supreme Power" }, S.spell, S.shadow, S.mageblood, S.crit, S.casterFood, S.oil, S.cortex },
         },
         PRIEST = {
             { key = "discipline", name = "Discipline", role = "Healer", tab = 1,
                 { "flask", "Flask of Distilled Wisdom", "Flask of Natural Swiftness" }, S.cleric, S.mageblood, S.crit,
-                S.healerFood, S.healOil, S.manaPot, S.runes, S.cortex },
+                S.healerFood, S.healOil, S.cortex },
             { key = "holy", name = "Holy", role = "Healer", tab = 2,
                 { "flask", "Flask of Distilled Wisdom", "Flask of Natural Swiftness" }, S.cleric, S.mageblood, S.crit,
-                S.healerFood, S.healOil, S.manaPot, S.runes, S.cortex },
+                S.healerFood, S.healOil, S.cortex },
             { key = "shadow", name = "Shadow", role = "Caster DPS", tab = 3,
-                { "flask", "Flask of Supreme Power" }, S.spell, S.shadow, S.mageblood, S.crit, S.casterFood, S.oil,
-                { "potion", "Major Spellblasting Potion", "Major Mana Potion" }, S.runes, S.cortex },
+                { "flask", "Flask of Supreme Power" }, S.spell, S.shadow, S.mageblood, S.crit, S.casterFood, S.oil, S.cortex },
         },
         DRUID = {
             { key = "balance", name = "Balance", role = "Caster DPS", tab = 1,
-                { "flask", "Flask of Supreme Power" }, S.spell, S.nature, S.mageblood, S.crit, S.casterFood, S.oil,
-                { "potion", "Major Spellblasting Potion", "Major Mana Potion" }, S.runes, S.cortex },
+                { "flask", "Flask of Supreme Power" }, S.spell, S.nature, S.mageblood, S.crit, S.casterFood, S.oil, S.cortex },
             { key = "feral", name = "Feral DPS", role = "Melee DPS", tab = 2, tank = false,
                 { "flask", "Flask of Natural Aggression", "Flask of Natural Precision" }, S.agi, S.str, S.mageblood,
                 { "food", "Flank au Poivre", "Swiftstrike Steak", "Smoked Desert Dumplings", "Bear Bruscitti", "Steaming Stag Steak" },
                 { "weapon", "Dense Weightstone", "Elemental Sharpening Stone" },
-                { "potion", "Mighty Rage Potion", "Major Frenzy Potion" }, S.ap, S.scorpok, S.runes },
+                S.ap, S.scorpok },
             { key = "bear", name = "Feral Tank", role = "Tank", tab = 2, tank = true,
-                { "flask", "Flask of the Titans", "Flask of Natural Precision" }, S.agi, S.tankHp, S.str, S.tankFood,
+                { "flask", "Flask of the Titans" }, S.agi, S.tankHp, S.str, S.tankFood,
                 { "weapon", "Elemental Sharpening Stone", "Dense Sharpening Stone", "Dense Weightstone" },
-                { "potion", "Greater Stoneshield Potion", "Mighty Rage Potion" }, { "buff", "Lung Juice Cocktail" }, S.ap },
+                { "buff", "Lung Juice Cocktail" }, S.ap },
             { key = "resto", name = "Restoration", role = "Healer", tab = 3,
                 { "flask", "Flask of Distilled Wisdom", "Flask of Natural Swiftness" }, S.cleric, S.mageblood, S.crit,
-                S.healerFood, S.healOil, S.manaPot, S.runes, S.cortex },
+                S.healerFood, S.healOil, S.cortex },
         },
         PALADIN = {
             { key = "holy", name = "Holy", role = "Healer", tab = 1,
                 { "flask", "Flask of Distilled Wisdom", "Flask of Natural Swiftness" }, S.cleric, S.mageblood, S.crit,
-                S.healerFood, S.healOil, S.manaPot, S.runes, S.cortex },
+                S.healerFood, S.healOil, S.cortex },
             { key = "prot", name = "Protection", role = "Tank", tab = 2,
-                { "flask", "Flask of Supreme Power", "Flask of Natural Precision" }, S.agi, S.spell,
+                { "flask", "Flask of the Titans" }, S.agi, S.spell,
                 { "elixir", "Elixir of Holy Power" }, S.shadow, S.mageblood, S.str, S.casterFood,
-                { "weapon", "Shadow Oil", "Brilliant Wizard Oil", "Wizard Oil" },
-                { "potion", "Major Spellblasting Potion", "Major Frenzy Potion" }, S.runes, S.roids, S.ap },
+                { "weapon", "Shadow Oil", "Brilliant Wizard Oil", "Wizard Oil" }, S.roids, S.ap },
             { key = "ret", name = "Retribution", role = "Melee DPS", tab = 3,
                 { "flask", "Flask of Supreme Power", "Flask of Natural Precision" }, S.agi, S.spell,
                 { "elixir", "Elixir of Holy Power" }, S.shadow, S.mageblood, S.str,
                 { "food", "Lobster Stew", "Baked Salmon", "Smoked Desert Dumplings", "Bear Bruscitti", "Steaming Stag Steak" },
-                { "weapon", "Shadow Oil", "Brilliant Wizard Oil", "Wizard Oil" },
-                { "potion", "Major Spellblasting Potion", "Major Frenzy Potion" }, S.runes, S.roids, S.ap },
+                { "weapon", "Shadow Oil", "Brilliant Wizard Oil", "Wizard Oil" }, S.roids, S.ap },
         },
         SHAMAN = {
             { key = "elemental", name = "Elemental", role = "Caster DPS", tab = 1,
                 { "flask", "Flask of Supreme Power" }, S.spell, S.nature, S.fire, S.mageblood, S.crit, S.casterFood,
-                { "weapon", "Brilliant Wizard Oil", "Wizard Oil", "Major Firestone" },
-                { "potion", "Major Mana Potion", "Major Spellblasting Potion" }, S.runes, S.cortex },
+                { "weapon", "Brilliant Wizard Oil", "Wizard Oil", "Major Firestone" }, S.cortex },
             { key = "enhancement", name = "Enhancement", role = "Melee DPS", tab = 2,
                 { "flask", "Flask of Supreme Power", "Flask of Natural Precision" },
                 { "elixir", "Elixir of the Grizzly", "Elixir of Ferocity" },
                 { "elixir", "Elixir of Greater Agility", "Elixir of Ferocity" }, S.spell, S.nature, S.fire, S.mageblood,
                 { "food", "Smoked Desert Dumplings", "Bear Bruscitti", "Steaming Stag Steak", "Grilled Squid", "Hot Smoked Bass" },
-                { "weapon", "Brilliant Wizard Oil", "Wizard Oil", "Elemental Sharpening Stone" },
-                { "potion", "Major Mana Potion", "Major Spellblasting Potion" }, S.runes, S.roids, S.ap },
+                { "weapon", "Brilliant Wizard Oil", "Wizard Oil", "Elemental Sharpening Stone" }, S.roids, S.ap },
             { key = "resto", name = "Restoration", role = "Healer", tab = 3,
                 { "flask", "Flask of Distilled Wisdom", "Flask of Natural Swiftness" }, S.cleric, S.mageblood, S.crit,
-                S.healerFood, S.healOil, S.manaPot, S.runes, S.cortex },
+                S.healerFood, S.healOil, S.cortex },
         },
     }
     -- Unknown class: just any flask, food and weapon buff
@@ -328,7 +326,6 @@ FF.Init("Consumes", function()
         { key = "elixir", flag = "E", label = "Elixirs", item = 13452 },
         { key = "food", flag = "D", label = "Food", icon = 136000 },
         { key = "weapon", flag = "W", label = "Weapon buff", item = 18262 },
-        { key = "potion", flag = "P", label = "Potion", item = 13444 },
         { key = "other", flag = "O", label = "Other", item = 8410 },
         { key = "healthstone", flag = "H", label = "Healthstone", item = 9421 },
     }
@@ -348,11 +345,10 @@ FF.Init("Consumes", function()
             pool = { "weapon" }, any = "Any oil, stone or poison counts" },
         offhand = { cat = "weapon", kind = "offhand", label = "Off-hand buff", short = "Off-hand", title = "Off-hand weapon buff",
             pool = { "weapon" }, any = "Any oil, stone or poison counts" },
-        potion = { cat = "potion", kind = "carry", short = "Potion", title = "Potion (in your bags)", pool = { "potion" } },
         buff = { cat = "other", kind = "buff", short = "Buff", title = "Other buff", pool = { "other" } },
-        carry = { cat = "other", kind = "carry", short = "Item", title = "Other item (in your bags)", pool = { "other", "potion" } },
+        carry = { cat = "other", kind = "carry", short = "Item", title = "Other item (in your bags)", pool = { "other" } },
     }
-    local TYPE_ORDER = { "flask", "elixir", "food", "weapon", "offhand", "potion", "buff", "carry" }
+    local TYPE_ORDER = { "flask", "elixir", "food", "weapon", "offhand", "buff", "carry" }
 
     -- Template -> list lines { t = type, items = { itemID, ... } }
     local function templateLines(spec)
@@ -1244,8 +1240,7 @@ FF.Init("Consumes", function()
         return spell and ("item %d · buff %d"):format(id, spell) or ("item %d · buff read from the item"):format(id)
     end
 
-    local CHECK_LABEL = { flask = "Flask", elixir = "Elixirs", food = "Food", weapon = "Weapon buffs",
-        potion = "Potions", other = "Other buffs and items" }
+    local CHECK_LABEL = { flask = "Flask", elixir = "Elixirs", food = "Food", weapon = "Weapon buffs", other = "Other buffs and items" }
 
     -- One line of the list: its type, then each consumable it accepts
     local function lineBlock(L, spec, i, l)
@@ -1435,8 +1430,7 @@ FF.Init("Consumes", function()
         L:Toggle("Elixirs  (E)", db, "elixir")
         L:Toggle("Food  (D)", db, "food", { tip = "Any Well Fed buff counts" })
         L:Toggle("Weapon buffs  (W)", db, "weapon", { tip = "Oil, sharpening stone or poison on your weapons" })
-        L:Toggle("Potions  (P)", db, "potion", { tip = "Having one in your bags" })
-        L:Toggle("Other buffs and items  (O)", db, "other", { tip = "Lines of type 'Other buff' and 'Other item' - R.O.I.D.S., Juju Might, runes, Mana Ruby, Thistle Tea..." })
+        L:Toggle("Other buffs and items  (O)", db, "other", { tip = "Lines of type 'Other buff' and 'Other item' - R.O.I.D.S., Juju Might, Mana Ruby, Thistle Tea..." })
         L:Toggle("Healthstone  (H)", db, "healthstone", { tip = "Only when a warlock is in the group" })
         L:Toggle("Missing raid buffs", db, "raidBuffs", { tip = "Intellect, Stamina, Mark of the Wild, Battle Shout - when someone in the group can cast it" })
         L:Toggle("Durability", db, "durability")

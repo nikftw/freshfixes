@@ -388,11 +388,26 @@ FF.Init("Nicknames", function()
         table.sort(list, function(a, b)
             return a.name < b.name
         end)
-        return FF.Encode("NICK", 1, { nicknames = list })
+        return FF.Encode("NICK", 1, { nicknames = list, time = db.stamp })
+    end
+
+    -- Short fingerprint of the list, so two players can tell if theirs match
+    local function listHash()
+        local lines = {}
+        for key, nick in pairs(db.map) do
+            lines[#lines + 1] = key .. "=" .. nick
+        end
+        table.sort(lines)
+        local s, h = table.concat(lines, "\n"), 0
+        for i = 1, #s do
+            h = (h * 31 + s:byte(i)) % 16777216
+        end
+        return ("%06x"):format(h), #lines
     end
 
     -- A push is the whole list. Anything not in it is removed.
     local function applyList(data)
+        db.stamp = tonumber(data.time) or 0 -- server time of the officer's push
         wipe(db.map)
         wipe(db.names)
         local n = 0
@@ -443,9 +458,89 @@ FF.Init("Nicknames", function()
         return officerRank(r and r.rankIndex)
     end
 
+    ---------------------------------------------------------------------------
+    -- Group status: who has nicknames on, and whose list matches the newest
+    -- officer push. Q = asks the group, S<stamp>:<count>:<hash> = a reply.
+    -- No reply = nicknames off, or no Fresh Fixes.
+    ---------------------------------------------------------------------------
+    local statusWin
+    local replies = {} -- [unit key] = { stamp, count, hash }
+
+    local function myReply()
+        local hash, count = listHash()
+        return { stamp = db.stamp or 0, count = count, hash = hash }
+    end
+
+    function M.RefreshStatus()
+        if not statusWin or not statusWin:IsShown() then
+            return
+        end
+        replies[FF.UnitKey("player") or "?"] = myReply()
+        local ref -- the newest push anyone in the group has
+        for _, r in pairs(replies) do
+            if not ref or r.stamp > ref.stamp then
+                ref = r
+            end
+        end
+        local muted = FF.Hex(FF.C.muted)
+        local list, current = {}, 0
+        for _, u in ipairs(IsInGroup() and FF.GroupUnits() or { "player" }) do
+            local r = replies[FF.UnitKey(u) or "?"]
+            local e = { name = UnitName(u) or "?", class = select(2, UnitClass(u)), order = 3,
+                right = muted .. "off / no add-on|r" }
+            if r and r.hash == ref.hash then
+                e.order, e.right = 1, "|cff40ff40up to date|r"
+                current = current + 1
+            elseif r then
+                e.order, e.right = 2, ("|cffffc040out of date|r %s(%d)|r"):format(muted, r.count)
+            end
+            list[#list + 1] = e
+        end
+        table.sort(list, function(a, b)
+            if a.order ~= b.order then
+                return a.order > b.order
+            end
+            return a.name < b.name
+        end)
+        local rows = {}
+        for _, e in ipairs(list) do
+            rows[#rows + 1] = { text = FF.ClassColor(e.class, e.name), right = e.right }
+        end
+        local when = (ref.stamp or 0) > 0 and date("%d %b %H:%M", ref.stamp) or "never pushed"
+        statusWin.title:SetText(("Nicknames  %s%d/%d up to date · newest list %d names, %s|r")
+            :format(muted, current, #list, ref.count, when))
+        statusWin:SetRows(rows)
+    end
+
+    function M.Status()
+        if not statusWin then
+            statusWin = FF.ListWindow("NicknameStatus", "Nicknames", 300, 40)
+            statusWin.rightWidth = 110
+        end
+        wipe(replies)
+        statusWin:Show()
+        if IsInGroup() then
+            FF.Send("K", "Q", "GROUP")
+        end
+        M.RefreshStatus()
+    end
+
     FF.OnComm("K", function(payload, channel, display, senderKey)
         if senderKey == FF.UnitKey("player") then
             return -- our own push echoes back
+        end
+        if payload == "Q" then
+            C_Timer.After(math.random() * 2, function()
+                local r = myReply()
+                FF.Send("K", ("S%d:%d:%s"):format(r.stamp, r.count, r.hash), "GROUP")
+            end)
+            return
+        end
+        local stamp, count, hash = payload:match("^S(%d+):(%d+):(%x+)$")
+        if stamp then
+            replies[senderKey] = { stamp = tonumber(stamp), count = tonumber(count), hash = hash }
+            M.RefreshStatus()
+            return
         end
         if payload:sub(1, 1) ~= "P" or channel ~= "GUILD" then
             return
@@ -573,6 +668,7 @@ FF.Init("Nicknames", function()
         L:Buttons({
             { "Edit list", function() FF.Run("nick edit") end, "Nick: First Surname, Alt, BattleTag#1234 - one line per player" },
             { "Push to guild", function() FF.Run("nick push") end, "Officers only." },
+            { "Group status", function() FF.Run("nick status") end, "Who in your group has nicknames on, and whether their list matches the newest officer push" },
         })
     end)
 
@@ -597,8 +693,11 @@ FF.Init("Nicknames", function()
                 FF.print("Only officers can push nicknames to the guild")
                 return
             end
+            db.stamp = GetServerTime()
             FF.Send("K", "P" .. exportString(), "GUILD")
             FF.print("Pushing nicknames to the guild...")
+        elseif cmd == "status" then
+            M.Status()
         elseif cmd == "set" and arg ~= "" then
             local who, nick = arg:match("^(.-)%s*=%s*(.+)$")
             local key, display = nameKey(who)
@@ -612,6 +711,7 @@ FF.Init("Nicknames", function()
             print("  /ff nick edit - edit the list (Nick: First Surname, Alt, BattleTag#1234)")
             print("  /ff nick set First Surname = Nick")
             print("  /ff nick push - officers only (guild rank 0 or 1)")
+            print("  /ff nick status - who in the group has nicknames on and an up-to-date list")
         end
     end, "nicknames (/ff nick help)")
 end)
