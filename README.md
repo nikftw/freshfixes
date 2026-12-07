@@ -20,7 +20,7 @@ Or from this repo: `python tools/sync.py` mirrors into that path. `/ff` opens se
 | **Nicknames** | Guild-shared nicknames on raid frames, groups, and tooltips. |
 | **Group Setup** | Import/apply raid layouts, auto-assist, and always-mark players. |
 | **Consumes** | Flask/food/weapon buff check on ready check; reports to the lead. |
-| **Raid Cooldowns** | Shared raid cooldown tracking and request alerts between Fresh Fixes users. |
+| **Raid Cooldowns** | Raid cooldown tracking and request alerts. Shared between Fresh Fixes users (all versions), also reads oRA3 cooldown messages and casts seen from players with no add-on. LibOpenRaid, MRT and NovaRaidCompanion are not supported (no Forever builds / compressed formats). |
 | **Quality of Life** | Auto-repair, sell junk, faster loot, invite filters, and other Leatrix-style tweaks. |
 | **Map** | Unexplored tint, map icons, scale/fade, and unlocking the world map. |
 | **Graphics** | Visibility-focused graphics presets and CVars (camera, sparkles, self-highlight, and more). |

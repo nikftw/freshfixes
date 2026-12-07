@@ -1,12 +1,22 @@
 local _, FF = ...
 local M = FF.Module("Cooldowns")
 
--- Raid cooldown tracker. The combat log isn't available to addons on
--- Midnight-style clients, so each Fresh Fixes user reports their own
--- cooldowns. Comms tag "D":
---   U<spell>:<remaining>                used a cooldown
---   H<spell>:<rem>;<spell>:<rem>;...    cooldowns I have (answer to Q / on join)
---   Q                                   ask everyone for H
+-- Raid cooldown tracker. Forever's combat log payload is secure-only
+-- (C_CombatLogSecure.GetCurrentEventInfo), so cooldowns come from:
+--  1. Fresh Fixes users reporting their own. Comms tag "D" (unchanged since
+--     v0.4, so older versions still talk to this one):
+--       U<spell>:<remaining>[:<target>]     used a cooldown
+--       H<spell>:<rem>;<spell>:<rem>;...    cooldowns I have (answer to Q / on join)
+--       Q                                   ask everyone for H
+--  2. oRA3's cooldown sharing (prefix "oRA", plain text, receive only):
+--       "CooldownUpdate <spellID> <seconds left>"   (0 = ready)
+--       "Reincarnation <seconds left>"
+--  3. Casts seen on raid/party members with no add-on (UNIT_SPELLCAST_SUCCEEDED,
+--     only while the client isn't hiding spell IDs as secret values; the
+--     cooldown is the spell's base cooldown).
+-- Not supported: LibOpenRaid (Details!/OmniCD) doesn't load below interface
+-- 100000, so it never runs on Forever; NovaRaidCompanion and MRT send
+-- AceSerializer/LibDeflate blobs and don't ship Forever builds.
 FF.Init("Cooldowns", function()
     local readable = FF.readable
     local db = FF.DB("cooldowns", {
@@ -20,14 +30,16 @@ FF.Init("Cooldowns", function()
     db.off = db.off or {} -- [spell] = true: not shown
     db.extra = db.extra or {} -- [spell name] = cooldown seconds (user additions)
 
-    -- Checked against Wowhead's Forever spell database (Oct 2026). Order = priority.
-    -- No Bloodlust/Heroism on Forever. Soulstone's 30 min is the item's cooldown.
+    -- Checked against Wowhead's Forever spell database (Dec 2026). Order = priority.
+    -- Forever is level-60 vanilla spells plus Forever additions: no Bloodlust/
+    -- Heroism, Pain Suppression or Misdirection (2825, 32182, 33206, 34477 don't
+    -- exist). Soulstone's 30 min is the item's cooldown.
     -- { name, cooldown, spell ID (for the icon - any class, known or not) }
     local DEFAULTS = {
         { "Rebirth", 1800, 20484 }, { "Soulstone Resurrection", 1800, 20707 }, { "Reincarnation", 3600, 20608 },
         { "Divine Intervention", 3600, 19752 }, { "Innervate", 360, 29166 }, { "Mana Tide Totem", 300, 16190 },
         { "Tranquility", 300, 740 }, { "Power Infusion", 180, 10060 }, { "Lay on Hands", 1200, 633 },
-        { "Blessing of Protection", 300, 1022 }, { "Contingency Plan", 300, 1277464 }, { "Divine Grace", 600, 1277370 },
+        { "Blessing of Protection", 300, 1022 }, { "Contingency Plan", 600, 1277462 }, { "Divine Grace", 600, 1277370 },
         { "Fear Ward", 180, 6346 }, { "Shield Wall", 900, 871 }, { "Last Stand", 180, 12975 }, { "Retaliation", 900, 20230 },
         { "Recklessness", 1800, 1719 }, { "Challenging Shout", 600, 1161 }, { "Challenging Roar", 600, 5209 },
         { "Divine Shield", 300, 642 }, { "Ice Block", 300, 11958 }, { "Evocation", 480, 12051 },
@@ -60,33 +72,54 @@ FF.Init("Cooldowns", function()
     end
     buildList()
 
-    local members = {} -- [key] = { name, class, spells = {[spell] = readyAt} }
+    -- [bare key] = { key, name, class, spells = {[spell] = readyAt}, total = {[spell] = cd} }
+    -- Indexed by the name without the realm: each Forever client writes its
+    -- own realm on characters, so the same player can arrive as different keys.
+    local members = {}
+    local function slot(key)
+        return FF.BareKey(key)
+    end
 
     local spellName = C_Spell.GetSpellName
+    local myKey
 
     local function known(name)
         return C_Spell.GetSpellInfo(name) ~= nil
     end
 
+    -- Seconds left on one of my spells; in combat the times can be secret, so
+    -- fall back to what we last recorded (nil = don't know).
     local function remaining(name)
-        local start, duration = FF.SpellCooldown(name)
+        local start, duration, hidden = FF.SpellCooldown(name)
+        if hidden then
+            local me = myKey and members[slot(myKey)]
+            local ready = me and me.spells[name]
+            return ready and math.max(0, ready - GetTime()) or nil
+        end
         return start and duration > 1.5 and math.max(0, start + duration - GetTime()) or 0
     end
 
-    local function record(key, display, spells, lastOn)
-        local m = members[key] or { spells = {} }
+    -- unit: optional, saves walking the group to find the class
+    local function record(key, display, spells, lastOn, unit)
+        if not key or not display then
+            return
+        end
+        local s = slot(key)
+        local m = members[s] or { spells = {}, total = {}, lastOn = {} }
         m.key = key
-        m.lastOn = m.lastOn or {}
-        members[key] = m
+        members[s] = m
         m.name = display:match("^[^%-]+")
-        local u = FF.UnitByKey(key)
+        local u = unit or FF.UnitByKey(key)
         if u then
             local _, class = UnitClass(u)
             m.class = class
         end
+        local now = GetTime()
         for spell, rem in pairs(spells) do
             if tracked[spell] then
-                m.spells[spell] = GetTime() + rem
+                m.spells[spell] = now + rem
+                -- bar length: the real cooldown when a sender's is longer than ours
+                m.total[spell] = math.max(tracked[spell], rem)
                 if rem > 0 and lastOn and lastOn[spell] then
                     m.lastOn[spell] = lastOn[spell]
                 elseif rem <= 0 then
@@ -94,40 +127,48 @@ FF.Init("Cooldowns", function()
                 end
             end
         end
+        return m
     end
 
-    local function haveList()
-        local parts = {}
+    -- my known spells and their time left (spells I can't read right now are left out)
+    local function mySpells()
+        local spells, list = {}, {}
         for _, name in ipairs(order) do
             if known(name) then
-                parts[#parts + 1] = ("%s:%d"):format(name, remaining(name))
+                local rem = remaining(name)
+                if rem then
+                    spells[name] = rem
+                    list[#list + 1] = name
+                end
             end
         end
-        return table.concat(parts, ";")
+        return spells, list
     end
 
-    local myKey
-    -- our own known spells go straight into the window
-    local function recordSelf()
+    -- Our own known spells go straight into the window, then to the group.
+    -- onlyChanged: skip the message unless a ready time moved since we last
+    -- sent it (after combat, to catch casts the client hid from us)
+    local sentReady = {} -- [spell] = readyAt we last told the group
+    local function announceHave(onlyChanged)
+        if not IsInGroup() then
+            return
+        end
+        local spells, list = mySpells()
         myKey = myKey or FF.UnitKey("player")
-        local spells = {}
-        for _, name in ipairs(order) do
-            if known(name) then
-                spells[name] = remaining(name)
-            end
-        end
         if myKey and next(spells) then
-            record(myKey, FF.UnitIdentity("player"), spells)
+            record(myKey, FF.UnitIdentity("player"), spells, nil, "player")
         end
-    end
-
-    local function announceHave()
-        if IsInGroup() then
-            recordSelf()
-            local list = haveList()
-            if list ~= "" then
-                FF.Send("D", "H" .. list, "GROUP")
+        local now, changed, parts = GetTime(), not onlyChanged, {}
+        for _, name in ipairs(list) do
+            local ready = now + spells[name]
+            if not sentReady[name] or math.abs(sentReady[name] - ready) > 3 then
+                changed = true
             end
+            sentReady[name] = ready
+            parts[#parts + 1] = ("%s:%d"):format(name, spells[name])
+        end
+        if changed and #parts > 0 then
+            FF.Send("D", "H" .. table.concat(parts, ";"), "GROUP")
         end
     end
 
@@ -140,6 +181,9 @@ FF.Init("Cooldowns", function()
             C_Timer.After(math.random() * 3, announceHave)
             return
         end
+        if FF.SameChar(key, myKey or FF.UnitKey("player")) then
+            return -- our own message echoed back; recorded when sent
+        end
         local spells, lastOn = {}, {}
         if op == "U" then
             local name, rem, target = data:match("^([^:;]+):(%d+):?([^:;]*)$")
@@ -147,16 +191,61 @@ FF.Init("Cooldowns", function()
                 spells[name] = tonumber(rem)
                 lastOn[name] = target ~= "" and target or nil
             end
-        else
+        elseif op == "H" then
             for name, rem in data:gmatch("([^:;]+):(%d+)") do
                 spells[name] = tonumber(rem)
             end
+        else
+            return -- an op from a newer version
         end
         record(key, display, spells, lastOn)
         M.Refresh()
     end)
 
+    ---------------------------------------------------------------------------
+    -- oRA3 (BigWigsMods/oRA3, modules/Cooldowns): prefix "oRA", space-separated
+    ---------------------------------------------------------------------------
+    local ORA = "oRA"
+    C_ChatInfo.RegisterAddonMessagePrefix(ORA)
+    local ORA_CHANNELS = { RAID = true, PARTY = true, INSTANCE_CHAT = true }
+    local function onOra(_, prefix, msg, channel, sender)
+        if not readable(prefix) or prefix ~= ORA then
+            return
+        end
+        if not (readable(msg) and readable(channel) and readable(sender)) or type(msg) ~= "string"
+            or #msg > 255 or not ORA_CHANNELS[channel] then
+            return
+        end
+        if not (db.show and (db.openWorld or FF.InGroupContent())) then
+            return
+        end
+        local op, a, b = strsplit(" ", msg)
+        local name, rem
+        if op == "CooldownUpdate" then
+            local id = tonumber(a)
+            name, rem = id and spellName(id), tonumber(b)
+        elseif op == "Reincarnation" then
+            name, rem = "Reincarnation", tonumber(a)
+        end
+        if not name or not readable(name) or not tracked[name] or not rem or rem < 0 then
+            return
+        end
+        local display, key = FF.Identity(sender)
+        key = key and FF.CanonicalKey(key)
+        if not key or FF.SameChar(key, myKey or FF.UnitKey("player")) then
+            return
+        end
+        local unit = FF.UnitByKey(key)
+        if not unit then
+            return -- not in my group
+        end
+        record(key, display, { [name] = rem }, nil, unit)
+        M.Refresh()
+    end
+    FF.On("CHAT_MSG_ADDON", onOra)
+
     local casts = CreateFrame("Frame")
+    local others = CreateFrame("Frame") -- group members' casts (players without an add-on)
     local sentTo = {} -- [spell name] = target name from UNIT_SPELLCAST_SENT
     -- Dungeons and raids only, unless open world is on
     local function active()
@@ -165,11 +254,50 @@ FF.Init("Cooldowns", function()
 
     local function listenCasts()
         casts:UnregisterAllEvents()
+        others:UnregisterAllEvents()
         if active() and IsInGroup() then
             casts:RegisterUnitEvent("UNIT_SPELLCAST_SUCCEEDED", "player")
             casts:RegisterUnitEvent("UNIT_SPELLCAST_SENT", "player")
+            casts:RegisterEvent("PLAYER_REGEN_ENABLED")
+            others:RegisterEvent("UNIT_SPELLCAST_SUCCEEDED")
         end
     end
+
+    -- [spellID] = spell name or false
+    local castNames = {}
+    others:SetScript("OnEvent", function(_, _, unit, _, spellID)
+        if not (readable(unit) and readable(spellID)) or type(unit) ~= "string" or not spellID then
+            return
+        end
+        if IsInRaid() then
+            if not unit:find("^raid%d") then
+                return
+            end
+        elseif not unit:find("^party%d") then
+            return
+        end
+        local name = castNames[spellID]
+        if name == nil then
+            local n = spellName(spellID)
+            name = n and readable(n) and n or false
+            castNames[spellID] = name
+        end
+        if not name or not tracked[name] or UnitIsUnit(unit, "player") then
+            return
+        end
+        local display, key = FF.UnitIdentity(unit)
+        if not key then
+            return
+        end
+        -- an add-on's report (sent the moment they cast) is more exact than
+        -- the base cooldown: keep it
+        local m = members[slot(key)]
+        if m and m.spells[name] and m.spells[name] > GetTime() + 1 then
+            return
+        end
+        record(key, display, { [name] = tracked[name] }, nil, unit)
+        M.Refresh()
+    end)
     M.ListenCasts = listenCasts
 
     -- Became active (setting changed): fill the window right away
@@ -194,7 +322,17 @@ FF.Init("Cooldowns", function()
         M.Refresh()
     end)
     casts:SetScript("OnEvent", function(_, event, _, a2, a3, a4)
-        if event == "UNIT_SPELLCAST_SENT" then
+        if event == "PLAYER_REGEN_ENABLED" then
+            -- casts during a restricted fight never reached us: tell the group
+            -- whatever changed now that our cooldowns are readable again
+            C_Timer.After(1 + math.random() * 2, function()
+                if active() then
+                    announceHave(true)
+                    M.Refresh()
+                end
+            end)
+            return
+        elseif event == "UNIT_SPELLCAST_SENT" then
             local target, spell = a2, a4
             local n = readable(spell) and spellName(spell)
             if n and readable(n) and tracked[n] then
@@ -211,7 +349,8 @@ FF.Init("Cooldowns", function()
             return
         end
         C_Timer.After(0.2, function()
-            local rem = remaining(name)
+            local start, duration, hidden = FF.SpellCooldown(name)
+            local rem = not hidden and start and duration > 1.5 and math.max(0, start + duration - GetTime()) or 0
             if rem <= 0 then
                 rem = tracked[name]
             end
@@ -219,7 +358,8 @@ FF.Init("Cooldowns", function()
             local target = sentTo[name]
             sentTo[name] = nil
             target = target and target:match("^[^%-]+") -- drop the realm
-            record(myKey, FF.UnitIdentity("player"), { [name] = rem }, { [name] = target })
+            record(myKey, FF.UnitIdentity("player"), { [name] = rem }, { [name] = target }, "player")
+            sentReady[name] = GetTime() + rem
             if IsInGroup() then
                 FF.Send("D", ("U%s:%d:%s"):format(name, rem, target or ""), "GROUP")
             end
@@ -242,12 +382,12 @@ FF.Init("Cooldowns", function()
             for _, u in ipairs(FF.GroupUnits()) do
                 local k = FF.UnitKey(u)
                 if k then
-                    present[k] = true
+                    present[slot(k)] = true
                 end
             end
-            for k in pairs(members) do
-                if not present[k] then
-                    members[k] = nil
+            for s in pairs(members) do
+                if not present[s] then
+                    members[s] = nil
                 end
             end
             local on = db.show and (db.openWorld or FF.InGroupContent())
@@ -390,7 +530,7 @@ FF.Init("Cooldowns", function()
         ticking = false
         for _, e in ipairs(list) do
             ticking = ticking or e.left > 0
-            local frac = e.left / tracked[e.spell]
+            local frac = math.min(1, e.left / (e.m.total and e.m.total[e.spell] or tracked[e.spell]))
             if e.left <= 0 and e.m.lastOn then
                 e.m.lastOn[e.spell] = nil
             end
@@ -819,7 +959,7 @@ FF.Init("Cooldowns", function()
             tip = "How long the highlight and warning popup stay up" })
 
         L:Header("Tracked spells")
-        L:Desc("Everyone running Fresh Fixes reports their own cooldowns. Turn off spells you don't care about.")
+        L:Desc("Fresh Fixes and oRA3 users report their own cooldowns; anyone else shows up once you see them cast (when the game doesn't hide it; base cooldown). Turn off spells you don't care about.")
         for _, spell in ipairs(order) do
             L:Toggle(("%s  (%s)"):format(spell, FF.Clock(tracked[spell])), db.off, spell, { invert = true, onChange = M.Refresh, indent = 12 })
         end
