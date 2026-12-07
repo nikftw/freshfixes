@@ -80,8 +80,21 @@ local function apply(profile)
     FreshFixesDB.core.modules = FreshFixesDB.core.modules or {}
 end
 
-local function charKey()
+-- Forever's UnitName is only the first name ("Nik"), so two characters
+-- sharing it shared one profile. Use "First Surname" like FF.UnitIdentity.
+local function legacyCharKey()
     return (UnitName("player") or "?") .. "-" .. (GetRealmName() or "?")
+end
+
+local function charKey()
+    local first, surname = UnitFullName("player")
+    if not (FF.readable(first) and type(first) == "string" and first ~= "") then
+        return legacyCharKey()
+    end
+    if FF.readable(surname) and type(surname) == "string" and surname ~= "" then
+        first = first .. " " .. surname
+    end
+    return first .. "-" .. (GetRealmName() or "?")
 end
 
 local function store()
@@ -113,7 +126,7 @@ function FF.ProfileLogin()
         apply(db.profiles[db.activeProfile] or {})
     end
     local me = charKey()
-    local want = db.profileOf[me]
+    local want = db.profileOf[me] or db.profileOf[legacyCharKey()] -- choice saved under the old first-name key
     if not want or (not db.profiles[want] and want ~= db.activeProfile) then
         local d = db.defaultProfile
         want = db.profiles[d] and d or DEFAULT_NAME
@@ -178,7 +191,11 @@ function M.Import(text)
         return nil, "Not a Fresh Fixes profile"
     end
     local db = store()
-    local base = type(data.name) == "string" and data.name ~= "" and data.name or "Imported"
+    -- a shared string's name must not carry escape codes ("|T", "|c") into the UI
+    local base = type(data.name) == "string" and data.name:gsub("[|\r\n]", "") or ""
+    if base == "" then
+        base = "Imported"
+    end
     local name, n = base, 2
     while db.profiles[name] do
         name = base .. " " .. n
