@@ -13,7 +13,8 @@ local M = FF.Module("Nicknames")
 --     ("Name#1234") entry covers every character of a Battle.net friend.
 --   * Shown on Blizzard unit frames (player, target, focus, party, raid), in
 --     chat, tooltips, WeakAuras and the add-on frames in NicknamesFrames.lua.
--- Comms tag "K": P<str> officer push (guild). Strings: NICK:1 (FORMATS.md)
+-- Comms tag "K": P<str> officer push, G status query, R<stamp>:<count>:<hash>
+-- status reply (all on GUILD). Strings: NICK:1 (FORMATS.md)
 FF.Init("Nicknames", function()
     local readable = FF.readable
     local db = FF.DB("nicknames", {
@@ -459,58 +460,68 @@ FF.Init("Nicknames", function()
     end
 
     ---------------------------------------------------------------------------
-    -- Group status: who has nicknames on, and whose list matches the newest
-    -- officer push. Q = asks the group, S<stamp>:<count>:<hash> = a reply.
-    -- No reply = nicknames off, or no Fresh Fixes.
+    -- Guild status: which online guild members have nicknames on, and whose
+    -- list matches the newest officer push. G = asks the guild,
+    -- R<stamp>:<count>:<hash> = a reply. No reply = nicknames off, or no Fresh Fixes.
     ---------------------------------------------------------------------------
-    local statusWin
-    local replies = {} -- [unit key] = { stamp, count, hash }
+    local guildWin
+    local replies = {} -- [name key without realm] = { stamp, count, hash }
 
     local function myReply()
         local hash, count = listHash()
-        return { stamp = db.stamp or 0, count = count, hash = hash }
+        return { stamp = math.floor(tonumber(db.stamp) or 0), count = count, hash = hash }
     end
 
-    -- Settings page Preview: made-up group members and replies, shown instead
+    -- Settings page Preview: made-up guild members and replies, shown instead
     -- of the real ones. Nothing is asked or sent; the real replies stay as they are.
-    local preview -- { members = { { name, class, reply } } } while previewing
+    local preview -- { members = { { name, class, reply } }, replies } while previewing
 
-    function M.RefreshStatus()
-        if not statusWin or not statusWin:IsShown() then
+    function M.RefreshGuild()
+        if not guildWin or not guildWin:IsShown() then
             return
         end
         local members, pool = {}, replies
         if preview then
             members, pool = preview.members, preview.replies
         else
-            replies[FF.UnitKey("player") or "?"] = myReply()
-            for _, u in ipairs(IsInGroup() and FF.GroupUnits() or { "player" }) do
-                members[#members + 1] = { UnitName(u) or "?", select(2, UnitClass(u)), replies[FF.UnitKey(u) or "?"] }
+            local mine = FF.BareKey(FF.UnitKey("player"))
+            if mine then
+                replies[mine] = myReply()
+            end
+            for key, m in pairs(FF.GuildRoster()) do
+                local bare = FF.BareKey(key)
+                if m.online or bare == mine then
+                    members[#members + 1] = { m.name:match("^[^%-]+") or m.name, m.class, replies[bare] }
+                end
             end
         end
-        local ref -- the newest push anyone in the group has
+        local ref -- the newest push anyone has
         for _, r in pairs(pool) do
             if not ref or r.stamp > ref.stamp then
                 ref = r
             end
         end
+        ref = ref or myReply()
         local muted = FF.Hex(FF.C.muted)
-        local list, current = {}, 0
+        local list, replied, current = {}, 0, 0
         for _, m in ipairs(members) do
             local r = m[3]
-            local e = { name = m[1], class = m[2], order = 3,
-                right = muted .. "off / no add-on|r" }
-            if r and r.hash == ref.hash then
-                e.order, e.right = 1, "|cff40ff40up to date|r"
-                current = current + 1
-            elseif r then
-                e.order, e.right = 2, ("|cffffc040out of date|r %s(%d)|r"):format(muted, r.count)
+            local e = { name = m[1], class = m[2], order = 1, right = muted .. "no reply|r" }
+            if r then
+                replied = replied + 1
+                local n = ("%d nicknames  "):format(r.count)
+                if r.hash == ref.hash then
+                    e.order, e.right = 3, n .. "|cff40ff40up to date|r"
+                    current = current + 1
+                else
+                    e.order, e.right = 2, n .. "|cffffc040out of date|r"
+                end
             end
             list[#list + 1] = e
         end
         table.sort(list, function(a, b)
             if a.order ~= b.order then
-                return a.order > b.order
+                return a.order < b.order
             end
             return a.name < b.name
         end)
@@ -518,32 +529,36 @@ FF.Init("Nicknames", function()
         for _, e in ipairs(list) do
             rows[#rows + 1] = { text = FF.ClassColor(e.class, e.name), right = e.right }
         end
-        local when = (ref.stamp or 0) > 0 and date("%d %b %H:%M", ref.stamp) or "never pushed"
-        statusWin.title:SetText(("Nicknames  %s%d/%d up to date · newest list %d names, %s|r")
-            :format(muted, current, #list, ref.count, when))
-        statusWin:SetRows(rows)
+        local when = ref.stamp > 0 and date("%d %b %H:%M", ref.stamp) or "never pushed"
+        guildWin.title:SetText(("Guild nicknames  %s%d/%d replied, %d up to date · newest %d names, %s|r")
+            :format(muted, replied, #list, current, ref.count, when))
+        guildWin:SetRows(rows)
     end
 
-    local function statusWindow()
-        if not statusWin then
-            statusWin = FF.ListWindow("NicknameStatus", "Nicknames", 300, 40)
-            statusWin.rightWidth = 110
+    local function guildWindow()
+        if not guildWin then
+            guildWin = FF.ListWindow("NicknameGuild", "Guild nicknames", 320, 30)
+            guildWin.rightWidth = 170
+            guildWin:SetGrid(30, 4, 320)
         end
-        return statusWin
+        return guildWin
     end
 
     local stopPreview
-    function M.Status()
+    function M.Guild()
+        if not IsInGuild() then
+            FF.print("You're not in a guild")
+            return
+        end
         if preview then
             stopPreview(true)
         end
-        statusWindow()
         wipe(replies)
-        statusWin:Show()
-        if IsInGroup() then
-            FF.Send("K", "Q", "GROUP")
-        end
-        M.RefreshStatus()
+        guildWindow():Show()
+        FF.RequestGuildRoster(true)
+        FF.Send("K", "G", "GUILD")
+        M.RefreshGuild()
+        C_Timer.After(4, M.RefreshGuild) -- roster update
     end
 
     do
@@ -555,9 +570,9 @@ FF.Init("Nicknames", function()
             end
             preview = nil
             if keepOpen or wasShown then
-                M.RefreshStatus() -- back to the real replies
+                M.RefreshGuild() -- back to the real replies
             else
-                statusWin:Hide()
+                guildWin:Hide()
             end
             FF.print("Nicknames preview cleared.")
         end
@@ -575,18 +590,19 @@ FF.Init("Nicknames", function()
                 members = {
                     { "Aria Stormwind", "MAGE", newest }, { "Brom Ironfist", "WARRIOR", newest },
                     { "Tilda Thornbrook", "DRUID", newest }, { "Lio Brightmane", "PALADIN", newest },
-                    { "Kael Dawnwhisper", "PRIEST", older }, { "Sera Moonsong", "HUNTER", oldest },
-                    { "Grek Bonecrusher", "ROGUE" }, { "Vex Shadowmere", "WARLOCK" },
+                    { "Nyx Emberfall", "WARLOCK", newest }, { "Kael Dawnwhisper", "PRIEST", older },
+                    { "Dunn Oakshield", "WARRIOR", older }, { "Sera Moonsong", "HUNTER", oldest },
+                    { "Grek Bonecrusher", "ROGUE" }, { "Vex Shadowmere", "SHAMAN" },
                 },
             }
-            wasShown = statusWin and statusWin:IsShown()
-            statusWindow():Show()
-            M.RefreshStatus()
+            wasShown = guildWin and guildWin:IsShown()
+            guildWindow():Show()
+            M.RefreshGuild()
             timer = C_Timer.NewTimer(30, function()
                 timer = nil
                 stopPreview()
             end)
-            FF.print("Nicknames preview for 30s (sample group, nothing is sent), press Preview again to hide.")
+            FF.print("Nicknames preview for 30s (sample guild, nothing is sent), press Preview again to hide.")
             -- one sample chat line, printed locally only
             if db.chat then
                 local name, nick = "Aria Stormwind", "Ari"
@@ -602,17 +618,22 @@ FF.Init("Nicknames", function()
         if senderKey == FF.UnitKey("player") then
             return -- our own push echoes back
         end
-        if payload == "Q" then
-            C_Timer.After(math.random() * 2, function()
-                local r = myReply()
-                FF.Send("K", ("S%d:%d:%s"):format(r.stamp, r.count, r.hash), "GROUP")
-            end)
+        if payload == "G" then
+            if channel == "GUILD" then
+                C_Timer.After(math.random() * 3, function() -- spread the replies
+                    local r = myReply()
+                    FF.Send("K", ("R%d:%d:%s"):format(r.stamp, r.count, r.hash), "GUILD")
+                end)
+            end
             return
         end
-        local stamp, count, hash = payload:match("^S(%d+):(%d+):(%x+)$")
+        local stamp, count, hash = payload:match("^R(%d+):(%d+):(%x+)$")
         if stamp then
-            replies[senderKey] = { stamp = tonumber(stamp), count = tonumber(count), hash = hash }
-            M.RefreshStatus()
+            local k = channel == "GUILD" and FF.BareKey(FF.CanonicalKey(senderKey))
+            if k then
+                replies[k] = { stamp = tonumber(stamp), count = tonumber(count), hash = hash }
+                M.RefreshGuild()
+            end
             return
         end
         if payload:sub(1, 1) ~= "P" or channel ~= "GUILD" then
@@ -741,7 +762,7 @@ FF.Init("Nicknames", function()
         L:Buttons({
             { "Edit list", function() FF.Run("nick edit") end, "Nick: First Surname, Alt, BattleTag#1234 - one line per player" },
             { "Push to guild", function() FF.Run("nick push") end, "Officers only." },
-            { "Group status", function() FF.Run("nick status") end, "Who in your group has nicknames on, and whether their list matches the newest officer push" },
+            { "Guild status", function() FF.Run("nick guild") end, "Which online guild members have nicknames on, and whether their list matches the newest officer push" },
         })
     end)
 
@@ -769,8 +790,8 @@ FF.Init("Nicknames", function()
             db.stamp = GetServerTime()
             FF.Send("K", "P" .. exportString(), "GUILD")
             FF.print("Pushing nicknames to the guild...")
-        elseif cmd == "status" then
-            M.Status()
+        elseif cmd == "guild" then
+            M.Guild()
         elseif cmd == "set" and arg ~= "" then
             local who, nick = arg:match("^(.-)%s*=%s*(.+)$")
             local key, display = nameKey(who)
@@ -784,7 +805,7 @@ FF.Init("Nicknames", function()
             print("  /ff nick edit - edit the list (Nick: First Surname, Alt, BattleTag#1234)")
             print("  /ff nick set First Surname = Nick")
             print("  /ff nick push - officers only (guild rank 0 or 1)")
-            print("  /ff nick status - who in the group has nicknames on and an up-to-date list")
+            print("  /ff nick guild - which online guild members have nicknames on and an up-to-date list")
         end
     end, "nicknames (/ff nick help)")
 end)
