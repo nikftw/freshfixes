@@ -1137,6 +1137,10 @@ FF.Init("Blessings", function()
     ---------------------------------------------------------------------------
     -- Assignment panel: set who buffs which class (not the cast bar)
     ---------------------------------------------------------------------------
+    -- Preview (settings page button): PV.data holds made-up paladins, classes and
+    -- assignments while it runs. Real tables, saved variables and secure frames are
+    -- never written with it; panel and helper clicks only print.
+    local PV = {}
     local panel
     local CELL, NAMEW = 20, 130
     -- Wider class columns so nicknames fit under the class icons (PallyPower-style).
@@ -1180,8 +1184,14 @@ FF.Init("Blessings", function()
             FF.SetIcon(tex, "Interface\\Icons\\ClassIcon_" .. CLASS[c]:sub(1, 1) .. CLASS[c]:sub(2):lower())
             panel.headers[c] = h
         end
-        panel.auto = UI.Button(panel, "Auto", 50, 18, M.Auto, "Smart assign: with 1–2 paladins uses Kings + Might/Wisdom by player specs (class + individuals). With 3+ uses classic per-class assign.")
-        panel.clear = UI.Button(panel, "Clear", 50, 18, M.Clear, "Leader: clear everyone's. Otherwise: clear yours")
+        panel.auto = UI.Button(panel, "Auto", 50, 18, function()
+            if PV.data then FF.print("Preview: Auto would assign blessings (nothing changed).") return end
+            M.Auto()
+        end, "Smart assign: with 1–2 paladins uses Kings + Might/Wisdom by player specs (class + individuals). With 3+ uses classic per-class assign.")
+        panel.clear = UI.Button(panel, "Clear", 50, 18, function()
+            if PV.data then FF.print("Preview: Clear would clear assignments (nothing changed).") return end
+            M.Clear()
+        end, "Leader: clear everyone's. Otherwise: clear yours")
         panel.status = FF.Text(panel, "small")
         panel.status:SetTextColor(C.muted[1], C.muted[2], C.muted[3])
         panel:SetScript("OnHide", function() db.panel = false end)
@@ -1212,6 +1222,7 @@ FF.Init("Blessings", function()
             b.tex = iconIn(b, 2)
             b:RegisterForClicks("LeftButtonUp", "RightButtonUp")
             b:SetScript("OnClick", function(self, btn)
+                if PV.data then FF.print("Preview: this would change " .. shortName(r.pal) .. "'s class blessing.") return end
                 if not canEdit(r.pal) then return end
                 if IsShiftKeyDown() then
                     setAssign(r.pal, c, 0)
@@ -1222,15 +1233,15 @@ FF.Init("Blessings", function()
             end)
             b:EnableMouseWheel(true)
             b:SetScript("OnMouseWheel", function(_, delta)
-                if not canEdit(r.pal) then return end
+                if PV.data or not canEdit(r.pal) then return end
                 cycle(r.pal, c, delta > 0 and -1 or 1)
             end)
             b:SetScript("OnEnter", function(self)
                 hoverOn(self)
-                local v = (assign[r.pal] or {})[c] or 0
+                local v = ((PV.data and PV.data.assign or assign)[r.pal] or {})[c] or 0
                 local tipName = v > 0 and blessLabel(v) or "None"
                 FF.Tip(self, tipName ..
-                    (canEdit(r.pal) and "\nClick / scroll to change, Shift-click to clear"
+                    ((PV.data or canEdit(r.pal)) and "\nClick / scroll to change, Shift-click to clear"
                         or "\nLocked (needs lead/assist or their Free Assignment)"),
                     FF.ClassColor(CLASS[c], CLASS[c]:sub(1, 1) .. CLASS[c]:sub(2):lower()))
             end)
@@ -1307,6 +1318,7 @@ FF.Init("Blessings", function()
         b:RegisterForClicks("LeftButtonUp", "RightButtonUp")
         b:SetScript("OnClick", function(_, btn)
             if not b.tname or not b.class then return end
+            if PV.data then FF.print("Preview: this would set " .. b.tname .. "'s own blessing.") return end
             if btn == "RightButton" then
                 clearAllNormals(b.tname, b.class)
             else
@@ -1315,6 +1327,10 @@ FF.Init("Blessings", function()
         end)
         b:SetScript("OnEnter", function(self)
             hoverOn(self)
+            if PV.data then
+                FF.Tip(self, "Sample player (preview)", b.tname)
+                return
+            end
             local lines = {}
             local function addLine(text, blessId)
                 lines[#lines + 1] = { text = text, icon = blessId and blessId > 0 and icon(blessId) or nil }
@@ -1347,6 +1363,9 @@ FF.Init("Blessings", function()
     refreshPanel = function()
         if not panel or not panel:IsShown() then return end
         local list, units = activePals()
+        local S = PV.data -- preview: sample paladins / players / assignments
+        if S then list, units = S.list, S.units end
+        local A = S and S.assign or assign
         local side = 0
         local y0 = -(UI.TITLE_H + 6)
         for c = 1, MAXC do
@@ -1357,7 +1376,7 @@ FF.Init("Blessings", function()
         -- Players under each class icon (PallyPower-style individual assigns).
         local membersByClass, maxPlayers = {}, 0
         for c = 1, MAXC do
-            membersByClass[c] = classMembers(c)
+            membersByClass[c] = S and S.members[c] or classMembers(c)
             if #membersByClass[c] > maxPlayers then maxPlayers = #membersByClass[c] end
         end
         maxPlayers = math.min(maxPlayers, MAXPERCLASS)
@@ -1374,7 +1393,12 @@ FF.Init("Blessings", function()
                     b:SetSize(COLW, CELL)
                     b.label:SetText(dispName(m.name, m.unit))
                     -- Only the paladin assigned to buff them sees the icon on their client.
-                    local ic = myNormalIcon(m.name, c)
+                    local ic
+                    if S then
+                        ic = S.normal[m.name] and icon(S.normal[m.name])
+                    else
+                        ic = myNormalIcon(m.name, c)
+                    end
                     b.nameClip:ClearAllPoints()
                     if ic then
                         b.tex:SetTexture(ic)
@@ -1403,12 +1427,12 @@ FF.Init("Blessings", function()
             r:ClearAllPoints()
             r:SetPoint("TOPLEFT", 6, y - (i - 1) * (CELL + 2))
             r:SetWidth(NAMEW + side + classColSpan())
-            local p = pals[name] or {}
+            local p = (S and S.pals or pals)[name] or {}
             local tag = p.spec == 1 and " H" or p.spec == 2 and " P" or p.spec == 3 and " R" or ""
             local u = units and units[name] or (getRoster()[name])
             r.name:SetText(palLabel(name, u) .. FF.Hex(C.muted) .. tag .. (p.free and " *" or "") .. "|r")
             for c = 1, MAXC do
-                local v = (assign[name] or {})[c] or 0
+                local v = (A[name] or {})[c] or 0
                 local cell = r.cells[c]
                 cell:ClearAllPoints()
                 -- Center blessing icon in the expanded class column.
@@ -1419,7 +1443,7 @@ FF.Init("Blessings", function()
                 else
                     cell.tex:Hide()
                 end
-                cell:SetAlpha(canEdit(name) and 1 or 0.6)
+                cell:SetAlpha((S or canEdit(name)) and 1 or 0.6)
             end
             r:Show()
         end
@@ -1430,7 +1454,8 @@ FF.Init("Blessings", function()
         panel.auto:SetPoint("TOPLEFT", 6, by)
         panel.clear:SetPoint("LEFT", panel.auto, "RIGHT", 4, 0)
         panel.status:SetPoint("LEFT", panel.clear, "RIGHT", 6, 0)
-        panel.status:SetText(#list == 0 and "no paladins" or (#list .. " paladin" .. (#list == 1 and "" or "s")))
+        panel.status:SetText((#list == 0 and "no paladins" or (#list .. " paladin" .. (#list == 1 and "" or "s")))
+            .. (S and " (preview)" or ""))
         panel:SetWidth(NAMEW + side + classColSpan() + 12)
         panel:SetHeight(-by + 26)
     end
@@ -1761,8 +1786,10 @@ FF.Init("Blessings", function()
         return db.helperLocked ~= false
     end
 
-    local function applyAssignLockColor()
-        local ab = helper and helper.assignBtn
+    -- h: the helper (default) or the preview's stand-in frame.
+    local function applyAssignLockColor(h)
+        h = h or helper
+        local ab = h and h.assignBtn
         if not ab then return end
         local c = helperIsLocked() and C.bad or C.good -- red locked, green unlocked
         if ab.cog then ab.cog:SetVertexColor(c[1], c[2], c[3], 1) end
@@ -1771,28 +1798,30 @@ FF.Init("Blessings", function()
     end
 
     -- Out of combat only (the helper holds secure buttons).
-    local function applyHelperLock()
-        if not helper or InCombatLockdown() then return end
+    local function applyHelperLock(h)
+        h = h or helper
+        if not h or InCombatLockdown() then return end
         local locked = helperIsLocked()
-        helper.unlocked = not locked
+        h.unlocked = not locked
         -- Drag via empty frame area only when unlocked and frameless.
         -- Do not call UI.Display SetUnlocked — it paints a border over frameless chrome.
-        helper:EnableMouse(not locked and not db.showTitle)
-        applyAssignLockColor()
+        h:EnableMouse(not locked and not db.showTitle)
+        applyAssignLockColor(h)
     end
 
-    local function applyHelperChrome()
-        if not helper then return end
+    local function applyHelperChrome(h)
+        h = h or helper
+        if not h then return end
         local titled = db.showTitle and true or false
-        helper.bar:SetShown(titled)
+        h.bar:SetShown(titled)
         if titled then
-            FF.SetBg(helper, C.bg)
-            FF.SetBorder(helper, C.border)
+            FF.SetBg(h, C.bg)
+            FF.SetBorder(h, C.border)
         else
-            FF.SetBg(helper, { 0, 0, 0, 0 })
-            FF.SetBorder(helper, { 0, 0, 0, 0 })
+            FF.SetBg(h, { 0, 0, 0, 0 })
+            FF.SetBorder(h, { 0, 0, 0, 0 })
         end
-        applyHelperLock()
+        applyHelperLock(h)
     end
 
     -- Immediate drag (OnMouseDown) avoids the RegisterForDrag threshold that jumps
@@ -1938,15 +1967,9 @@ FF.Init("Blessings", function()
         return b
     end
 
-    local function makePopButton(pop, i, k)
-        local pb = CreateFrame("Button", "FreshFixesBlessPop" .. i .. "P" .. k, pop, "SecureActionButtonTemplate")
+    -- Look of a player pop-out row and a class cell (shared with the preview).
+    PV.popLook = function(pb)
         pb:SetSize(72, HCELL_H)
-        pb:RegisterForClicks("AnyUp")
-        pb:SetAttribute("useOnKeyDown", false)
-        pb:SetAttribute("type", "ffnoop")
-        -- Shift-right-click clears the personal assign (PreClick) instead of casting.
-        pb:SetAttribute("shift-type2", "ffnoop")
-        pb:EnableMouseWheel(true)
         FF.Skin(pb, "row")
         pb.blessTex = iconIn(pb, 1)
         pb.blessTex:ClearAllPoints()
@@ -1961,6 +1984,58 @@ FF.Init("Blessings", function()
         pb.nameClip:SetPoint("LEFT", 3, 0)
         pb.nameClip:SetPoint("RIGHT", pb.timer, "LEFT", -2, 0)
         pb.nameClip:SetHeight(HCELL_H)
+    end
+    PV.cellLook = function(b)
+        b:SetSize(HCELL_W, HCELL_H)
+        FF.Skin(b, "row")
+        b.classTex = iconIn(b, 1)
+        b.classTex:ClearAllPoints()
+        b.classTex:SetPoint("LEFT", 1, 0)
+        b.classTex:SetSize(HCELL_H - 4, HCELL_H - 4)
+        b.blessTex = iconIn(b, 1)
+        b.blessTex:ClearAllPoints()
+        b.blessTex:SetPoint("LEFT", b.classTex, "RIGHT", 1, 0)
+        b.blessTex:SetSize(HCELL_H - 4, HCELL_H - 4)
+        -- Coloured wash over the blessing icon (green = buffed, red = missing).
+        b.colorOverlay = b:CreateTexture(nil, "OVERLAY", nil, 7)
+        b.colorOverlay:SetAllPoints(b.blessTex)
+        b.colorOverlay:SetColorTexture(1, 1, 1, 0.45)
+        b.colorOverlay:Hide()
+        b.timer = FF.Text(b, "small")
+        b.timer:SetPoint("LEFT", b.blessTex, "RIGHT", 2, 0)
+        b.timer:SetPoint("RIGHT", -1, 0)
+        b.timer:SetJustifyH("CENTER")
+    end
+    -- Auto Buff ("auto") or Assignments cog ("assign") button.
+    PV.ctrlLook = function(b, kind)
+        b:SetSize(HCELL_W, HCELL_H)
+        if kind ~= "auto" then
+            b:EnableMouse(true)
+            b:RegisterForClicks("LeftButtonUp", "RightButtonUp")
+        end
+        FF.Skin(b, "row")
+        if kind == "auto" then
+            b.label = FF.Text(b, "small")
+            b.label:SetPoint("CENTER")
+            b.label:SetJustifyH("CENTER")
+            b.label:SetText("Auto")
+        else
+            b.cog = b:CreateTexture(nil, "ARTWORK")
+            b.cog:SetSize(16, 16)
+            b.cog:SetPoint("CENTER")
+            b.cog:SetTexture("Interface\\Buttons\\UI-OptionsButton")
+        end
+    end
+
+    local function makePopButton(pop, i, k)
+        local pb = CreateFrame("Button", "FreshFixesBlessPop" .. i .. "P" .. k, pop, "SecureActionButtonTemplate")
+        pb:RegisterForClicks("AnyUp")
+        pb:SetAttribute("useOnKeyDown", false)
+        pb:SetAttribute("type", "ffnoop")
+        -- Shift-right-click clears the personal assign (PreClick) instead of casting.
+        pb:SetAttribute("shift-type2", "ffnoop")
+        pb:EnableMouseWheel(true)
+        PV.popLook(pb)
         -- Personal-assign edits are plain data (also fine in combat); the
         -- buttons' targets/spells follow at the next out-of-combat layout.
         pb:SetScript("OnMouseWheel", function(_, delta)
@@ -2024,12 +2099,7 @@ FF.Init("Blessings", function()
 
         -- Auto Buff: each click casts the next queued blessing (works in combat).
         local auto = makeQueueButton("FreshFixesBlessAuto", helper)
-        auto:SetSize(HCELL_W, HCELL_H)
-        FF.Skin(auto, "row")
-        auto.label = FF.Text(auto, "small")
-        auto.label:SetPoint("CENTER")
-        auto.label:SetJustifyH("CENTER")
-        auto.label:SetText("Auto")
+        PV.ctrlLook(auto, "auto")
         auto:SetScript("PostClick", function() refreshHelper() end)
         auto:SetScript("OnEnter", function(self)
             FF.Tip(self,
@@ -2043,14 +2113,7 @@ FF.Init("Blessings", function()
 
         -- Assignments control (cog, insecure): left = toggle panel, right = lock/unlock (green/red).
         local ab = CreateFrame("Button", nil, helper)
-        ab:SetSize(HCELL_W, HCELL_H)
-        ab:EnableMouse(true)
-        ab:RegisterForClicks("LeftButtonUp", "RightButtonUp")
-        FF.Skin(ab, "row")
-        ab.cog = ab:CreateTexture(nil, "ARTWORK")
-        ab.cog:SetSize(16, 16)
-        ab.cog:SetPoint("CENTER")
-        ab.cog:SetTexture("Interface\\Buttons\\UI-OptionsButton")
+        PV.ctrlLook(ab, "assign")
         ab:SetScript("OnClick", function(_, btn)
             if btn == "RightButton" then
                 if InCombatLockdown() then return end -- the helper can't move in combat anyway
@@ -2090,25 +2153,7 @@ FF.Init("Blessings", function()
         end
         for i = 1, MAXC do
             local b = makeQueueButton("FreshFixesBlessCell" .. i, helper)
-            b:SetSize(HCELL_W, HCELL_H)
-            FF.Skin(b, "row")
-            b.classTex = iconIn(b, 1)
-            b.classTex:ClearAllPoints()
-            b.classTex:SetPoint("LEFT", 1, 0)
-            b.classTex:SetSize(HCELL_H - 4, HCELL_H - 4)
-            b.blessTex = iconIn(b, 1)
-            b.blessTex:ClearAllPoints()
-            b.blessTex:SetPoint("LEFT", b.classTex, "RIGHT", 1, 0)
-            b.blessTex:SetSize(HCELL_H - 4, HCELL_H - 4)
-            -- Coloured wash over the blessing icon (green = buffed, red = missing).
-            b.colorOverlay = b:CreateTexture(nil, "OVERLAY", nil, 7)
-            b.colorOverlay:SetAllPoints(b.blessTex)
-            b.colorOverlay:SetColorTexture(1, 1, 1, 0.45)
-            b.colorOverlay:Hide()
-            b.timer = FF.Text(b, "small")
-            b.timer:SetPoint("LEFT", b.blessTex, "RIGHT", 2, 0)
-            b.timer:SetPoint("RIGHT", -1, 0)
-            b.timer:SetJustifyH("CENTER")
+            PV.cellLook(b)
             b.pop = pops[i]
             b:SetAttribute("ffslot", i)
             b:SetAttribute("ffpopn", 0)
@@ -2302,14 +2347,15 @@ FF.Init("Blessings", function()
         if n == 0 then pop:Hide() end
     end
 
-    local function applyAssignLook()
-        local ab = helper and helper.assignBtn
+    local function applyAssignLook(h)
+        h = h or helper
+        local ab = h and h.assignBtn
         if not ab then return end
         FF.Skin(ab, "row")
         if ab.cog then ab.cog:Show() end
         if ab.dot then ab.dot:Hide() end
         if ab.label then ab.label:SetText("") end
-        applyAssignLockColor()
+        applyAssignLockColor(h)
     end
 
     -- Insecure repaint from live data: runs in and out of combat.
@@ -2339,13 +2385,16 @@ FF.Init("Blessings", function()
     end
 
     -- Out of combat only: rows, sizes, positions and every secure attribute.
-    local function layoutHelper()
-        local rows = isPally and helperRows() or {}
+    -- pv: the preview's insecure stand-in (sample rows; no queues, attributes or pop-outs).
+    local function layoutHelper(pv)
+        local H = pv or helper
+        local cells = pv and pv.cells or hCells
+        local rows = pv and pv.rows or (isPally and helperRows() or {})
         local vertical = db.layout ~= "horizontal"
         local edge = db.showTitle and 4 or 0
         local top = titleH() + (db.showTitle and 2 or 0)
         local cw, ch = cellW(), cellH()
-        local showAuto = db.autoBtn ~= false and isPally
+        local showAuto = db.autoBtn ~= false and (isPally or pv ~= nil)
         local showAssign = db.assignBtn ~= false
         local showTop = showAuto or showAssign
         local ctrls = {}
@@ -2359,13 +2408,15 @@ FF.Init("Blessings", function()
         local ctrlH = showTop and HCELL_H or 0
         local ctrlGap = (showTop and #rows > 0) and GAP or 0
 
-        local auto, ab = helper.autoBtn, helper.assignBtn
+        local auto, ab = H.autoBtn, H.assignBtn
         auto:Hide()
         ab:Hide()
-        if showAuto then
-            applyQueue(auto, buildQueue(nil))
-        else
-            applyQueue(auto)
+        if not pv then -- sample data never reaches the secure buttons
+            if showAuto then
+                applyQueue(auto, buildQueue(nil))
+            else
+                applyQueue(auto)
+            end
         end
         local half = math.max(24, math.floor((cw - GAP) / 2))
         local widths = (#ctrls == 2) and { half, cw - half - GAP } or { cw }
@@ -2380,7 +2431,7 @@ FF.Init("Blessings", function()
         end
 
         for i, row in ipairs(rows) do
-            local b = hCells[i]
+            local b = cells[i]
             local bx, by
             if vertical then
                 bx, by = edge, top + ctrlH + ctrlGap + (i - 1) * (ch + GAP)
@@ -2392,14 +2443,18 @@ FF.Init("Blessings", function()
             b:SetPoint("TOPLEFT", bx, -by)
             b.classId = row.c
             FF.SetIcon(b.classTex, classIconPath(row.c))
-            applyQueue(b, buildQueue(row.c))
-            layoutPop(b, row.c)
+            if not pv then
+                applyQueue(b, buildQueue(row.c))
+                layoutPop(b, row.c)
+            end
             b:Show()
         end
-        for i = #rows + 1, #hCells do
-            local b = hCells[i]
-            applyQueue(b)
-            hidePop(b)
+        for i = #rows + 1, #cells do
+            local b = cells[i]
+            if not pv then
+                applyQueue(b)
+                hidePop(b)
+            end
             b.classId = nil
             b:Hide()
         end
@@ -2408,16 +2463,16 @@ FF.Init("Blessings", function()
         if vertical then
             local body = ctrlH + ctrlGap + (n > 0 and (n * ch + (n - 1) * GAP) or 0)
             if body == 0 then body = HCELL_H end
-            helper:SetSize(cw + edge * 2, top + body + edge)
+            H:SetSize(cw + edge * 2, top + body + edge)
         else
             local body = (showTop and cw or 0) + ctrlGap + (n > 0 and (n * cw + (n - 1) * GAP) or 0)
             if body == 0 then body = cw end
-            helper:SetSize(body + edge * 2, top + math.max(ch, ctrlH) + edge)
+            H:SetSize(body + edge * 2, top + math.max(ch, ctrlH) + edge)
         end
-        helper.empty:ClearAllPoints()
-        helper.empty:SetPoint("TOPLEFT", edge, -(top + ctrlH + ctrlGap))
-        helper.empty:SetText((isPally and n == 0 and not showTop) and "No assignments" or "")
-        helper:Show()
+        H.empty:ClearAllPoints()
+        H.empty:SetPoint("TOPLEFT", edge, -(top + ctrlH + ctrlGap))
+        H.empty:SetText((isPally and n == 0 and not showTop) and "No assignments" or "")
+        H:Show()
     end
 
     local helperPending = false
@@ -2430,6 +2485,10 @@ FF.Init("Blessings", function()
             return
         end
         layoutPending = false
+        if PV.data then -- preview owns the screen; PV.stop lays the real helper out again
+            PV.layout()
+            return
+        end
         -- Helper (and assignments control) shows whenever the module wants it —
         -- not only for paladins, so leads can open the panel from the cog.
         if not db.helper then
@@ -2644,6 +2703,321 @@ FF.Init("Blessings", function()
     end
 
     ---------------------------------------------------------------------------
+    -- Preview (settings page button). The real assignment panel is drawn from
+    -- PV.data (sample paladins / raid); the buff helper is shown as an insecure
+    -- stand-in laid out by layoutHelper with the same settings, because its
+    -- secure buttons must never get sample units or spells. Out of combat only;
+    -- combat ends it (PLAYER_REGEN_DISABLED), as do 30 s or a second press.
+    ---------------------------------------------------------------------------
+    do
+        local PREVIEW_SECONDS = 30
+        local timer, stand, pop, pvIcons
+        -- Sample raid by class (1 Warrior .. 9 Shaman); paladins come from the list.
+        local SAMPLE_RAID = {
+            { "Thorgar", "Brakka", "Hildra" }, { "Vexa", "Sorrel" }, { "Elowen", "Marisol" },
+            { "Fenwick", "Oakhelm" }, {}, { "Rhyssa", "Tamlin" },
+            { "Quillon", "Ysolde", "Merrin" }, { "Morvayne", "Skarn" }, {},
+        }
+        -- Helper cell state per class: all missing / some missing / all buffed (+ lowest timer).
+        local STATES = {
+            { "need" }, { "partial", 412 }, { "ok", 1385 }, { "ok", 902 }, { "partial", 58 },
+            { "need" }, { "ok", 1720 }, { "partial", 233 }, { "ok", 1500 },
+        }
+        local function say(what)
+            FF.print("Blessings preview: " .. what)
+        end
+
+        local function sampleData()
+            local first = (isPally and me) or "Aurelian"
+            local S = {
+                list = { first, "Bryndis", "Caelum" }, units = {}, assign = {}, members = {},
+                pals = { [first] = { spec = 1 }, Bryndis = { spec = 2, free = true }, Caelum = { spec = 3 } },
+                normal = { Brakka = 6 }, -- your personal Sanctuary on a tank
+            }
+            for _, n in ipairs(S.list) do S.assign[n] = {} end
+            for c = 1, MAXC do
+                -- You: Might on melee, Wisdom on casters; then Kings; then Light.
+                S.assign[first][c] = (c == 1 or c == 2 or c == 6) and 2 or 1
+                S.assign.Bryndis[c] = 3
+                S.assign.Caelum[c] = 5
+                local names = c == 5 and S.list or SAMPLE_RAID[c]
+                S.members[c] = {}
+                for _, n in ipairs(names) do S.members[c][#S.members[c] + 1] = { name = n } end
+            end
+            return S
+        end
+
+        -- Insecure pop-out of a stand-in class cell (sample players).
+        local function showPop(cell)
+            local S, c = PV.data, cell.classId
+            if not (S and c) then return end
+            if not pop then
+                pop = CreateFrame("Frame", nil, stand)
+                pop:SetFrameStrata("DIALOG")
+                pop.buttons = {}
+                pop:SetScript("OnUpdate", function(self, elapsed)
+                    if self:IsMouseOver() or (self.owner and self.owner:IsMouseOver()) then
+                        self.away = 0
+                    else
+                        self.away = (self.away or 0) + elapsed
+                        if self.away > 0.5 then self:Hide() end
+                    end
+                end)
+            end
+            local members = S.members[c]
+            local n = math.min(#members, MAXPERCLASS)
+            local pw = tonumber(db.playerWidth) or 90
+            if pw < 60 then pw = 60 elseif pw > 160 then pw = 160 end
+            pop.owner, pop.away = cell, 0
+            pop:ClearAllPoints()
+            pop:SetPoint("TOPRIGHT", cell, "TOPLEFT", -GAP, 0)
+            pop:SetSize(pw, math.max(1, n * HCELL_H + math.max(0, n - 1) * GAP))
+            local st = STATES[c]
+            for k = 1, math.max(n, #pop.buttons) do
+                local pb = pop.buttons[k]
+                if not pb and k <= n then
+                    pb = CreateFrame("Button", nil, pop)
+                    PV.popLook(pb)
+                    pb:SetScript("OnClick", function()
+                        say("this would cast " .. (pb.bless and blessLabel(pb.bless) or "?") .. " on " .. (pb.tname or "?") .. ".")
+                    end)
+                    pop.buttons[k] = pb
+                end
+                if k <= n then
+                    local m = members[k]
+                    pb.tname = m.name
+                    pb.bless = S.normal[m.name] or S.assign[S.list[1]][c]
+                    pb:SetSize(pw, HCELL_H)
+                    pb:ClearAllPoints()
+                    pb:SetPoint("TOPLEFT", 0, -((k - 1) * (HCELL_H + GAP)))
+                    pb.name:SetText(dispName(m.name))
+                    pb.blessTex:SetTexture(icon(pb.bless))
+                    pb.blessTex:Show()
+                    if st[1] == "need" or (st[1] == "partial" and k == 1) then
+                        paintActive(pb, "need")
+                    else
+                        paintActive(pb, "ok", (st[2] or 900) + (k - 1) * 97)
+                    end
+                    pb:Show()
+                elseif pb then
+                    pb:Hide()
+                end
+            end
+            pop:Show()
+        end
+
+        -- Drag like the helper (unlocked only; cells need Shift), then move the
+        -- real helper to the same spot and save it, as its own drag does.
+        local function bindDrag(frame, shift)
+            frame:SetScript("OnMouseDown", function(_, button)
+                if button ~= "LeftButton" then return end
+                stand.dragged = false
+                if helperIsLocked() or InCombatLockdown() or (shift and not IsShiftKeyDown()) then return end
+                stand.moving = true
+                stand.x0, stand.y0 = GetCursorPosition()
+                stand:StartMoving()
+            end)
+            frame:SetScript("OnMouseUp", function(_, button)
+                if button ~= "LeftButton" or not stand.moving then return end
+                stand.moving = false
+                stand:StopMovingOrSizing()
+                local x, y = GetCursorPosition()
+                stand.dragged = math.abs(x - stand.x0) > 3 or math.abs(y - stand.y0) > 3
+                if helper and not InCombatLockdown() then
+                    local p, _, rp, px, py = stand:GetPoint()
+                    helper:ClearAllPoints()
+                    helper:SetPoint(p, UIParent, rp, px, py)
+                    FF.SavePosition(helper, "BlessingsHelper")
+                end
+            end)
+        end
+
+        local function buildStand()
+            local f = CreateFrame("Frame", nil, UIParent)
+            stand = f
+            f:SetFrameStrata("MEDIUM")
+            f:SetToplevel(true)
+            f:SetClampedToScreen(true)
+            f:SetMovable(true)
+            FF.Skin(f, "bg")
+            f.bar = CreateFrame("Frame", nil, f)
+            f.bar:SetPoint("TOPLEFT", 1, -1)
+            f.bar:SetPoint("TOPRIGHT", -1, -1)
+            f.bar:SetHeight(UI.TITLE_H)
+            FF.Skin(f.bar, "panel", false)
+            f.bar:EnableMouse(true)
+            f.title = FF.Text(f.bar, "small")
+            f.title:SetPoint("LEFT", 5, 0)
+            f.title:SetText("Buffs (preview)")
+            f.close = UI.CloseButton(f.bar, function() M.Preview() end)
+            f.close:SetSize(UI.TITLE_H, UI.TITLE_H)
+            f.close:SetPoint("RIGHT", 0, 0)
+            f.empty = FF.Text(f, "small")
+            f.autoBtn = CreateFrame("Button", nil, f)
+            PV.ctrlLook(f.autoBtn, "auto")
+            f.autoBtn:SetScript("OnClick", function()
+                if not f.dragged then say("Auto would cast the next missing blessing.") end
+            end)
+            f.assignBtn = CreateFrame("Button", nil, f)
+            PV.ctrlLook(f.assignBtn, "assign")
+            f.assignBtn:SetScript("OnClick", function(_, btn)
+                if f.dragged then return end
+                if btn == "RightButton" then
+                    -- The real lock (same control as on the helper), so the preview can be moved.
+                    db.helperLocked = not helperIsLocked()
+                    applyHelperLock(f)
+                    say(helperIsLocked() and "helper locked." or "helper unlocked: drag to move it.")
+                else
+                    say("the cog opens the assignment panel.")
+                end
+            end)
+            f.cells = {}
+            for i = 1, MAXC do
+                local b = CreateFrame("Button", nil, f)
+                PV.cellLook(b)
+                b:SetScript("OnClick", function()
+                    if f.dragged or not b.classId then return end
+                    local cls = CLASS[b.classId]
+                    say("this would cast " .. blessLabel(PV.data.assign[PV.data.list[1]][b.classId]) .. " on "
+                        .. cls:sub(1, 1) .. cls:sub(2):lower() .. "s.")
+                end)
+                b:SetScript("OnEnter", showPop)
+                bindDrag(b, true)
+                b:Hide()
+                f.cells[i] = b
+            end
+            bindDrag(f)
+            bindDrag(f.bar)
+            bindDrag(f.autoBtn)
+            bindDrag(f.assignBtn)
+            return f
+        end
+
+        -- Stand-in helper from the current settings; also re-run by
+        -- doRefreshHelper, so settings changed during the preview show at once.
+        PV.layout = function()
+            local S = PV.data
+            if not S or InCombatLockdown() then return end
+            if not db.helper then
+                if stand then stand:Hide() end
+                if pop then pop:Hide() end
+                return
+            end
+            if not helper then buildHelper() end
+            helper:Hide()
+            if not stand then buildStand() end
+            if stand.moving then return end
+            local p, _, rp, x, y = helper:GetPoint()
+            stand:ClearAllPoints()
+            stand:SetPoint(p or "CENTER", UIParent, rp or "CENTER", x or 0, y or 0)
+            stand.rows = {}
+            for c = 1, MAXC do
+                if #S.members[c] > 0 then stand.rows[#stand.rows + 1] = { c = c } end
+            end
+            applyHelperChrome(stand)
+            applyAssignLook(stand)
+            layoutHelper(stand)
+            if stand.autoBtn:IsShown() then paintActive(stand.autoBtn, "need") end
+            local mine = S.assign[S.list[1]]
+            for _, b in ipairs(stand.cells) do
+                if b:IsShown() and b.classId then
+                    if db.activeIcon then
+                        b.blessTex:SetTexture(icon(mine[b.classId]))
+                        b.blessTex:Show()
+                    end
+                    paintActive(b, STATES[b.classId][1], STATES[b.classId][2])
+                end
+            end
+            if pop and pop:IsShown() then
+                if pop.owner:IsShown() and pop.owner.classId then showPop(pop.owner) else pop:Hide() end
+            end
+        end
+
+        -- Missing-blessing icon on whatever party/raid/player frames are on screen.
+        local function showRaidIcons()
+            if not db.raidMissingIcon then return end
+            local frames = collectUnitFrames()
+            if #frames == 0 then
+                say("no party/raid frames on screen to show the missing-blessing icon on.")
+                return
+            end
+            local size = tonumber(db.raidMissingIconSize) or 18
+            if size < 12 then size = 12 elseif size > 36 then size = 36 end
+            pvIcons = pvIcons or {}
+            for i, f in ipairs(frames) do
+                if i > RAID_ICON_POOL then break end
+                local o = pvIcons[i] or makeRaidMissIcon()
+                pvIcons[i] = o
+                o:SetFrameStrata(f:GetFrameStrata())
+                o:SetFrameLevel(math.min(10000, f:GetFrameLevel() + 25))
+                o:ClearAllPoints()
+                o:SetSize(size, size)
+                o:SetPoint("CENTER", f, "CENTER", 0, 0)
+                o.tex:SetTexture(icon(i % 3 == 0 and 3 or i % 2 == 0 and 1 or 2))
+                o:Show()
+            end
+        end
+
+        -- Back to the real display (also on PLAYER_REGEN_DISABLED, before lockdown).
+        PV.stop = function()
+            if timer then
+                timer:Cancel()
+                timer = nil
+            end
+            if not PV.data then return end
+            PV.data = nil
+            if pop then pop:Hide() end
+            if stand then
+                if stand.moving then
+                    stand.moving = false
+                    stand:StopMovingOrSizing()
+                end
+                stand:Hide()
+            end
+            for _, o in ipairs(pvIcons or {}) do
+                o:Hide()
+                o:ClearAllPoints()
+            end
+            if panel then
+                -- db.panel is true only if the panel was open (or opened) for real.
+                if db.panel then refreshPanel() else panel:Hide() end
+            end
+            if not InCombatLockdown() then doRefreshHelper() end
+            changed()
+        end
+
+        function M.Preview()
+            if PV.data then
+                PV.stop()
+                say("cleared.")
+                return
+            end
+            if InCombatLockdown() then
+                say("not in combat (the buff helper has secure buttons).")
+                return
+            end
+            refreshIdentity()
+            PV.data = sampleData()
+            if not panel then buildPanel() end
+            panel:Show()
+            refreshPanel()
+            if not db.helper then
+                say('the buff helper is off. Turn on "Show buff helper on screen" to see it too.')
+            end
+            PV.layout()
+            showRaidIcons()
+            timer = C_Timer.NewTimer(PREVIEW_SECONDS, function()
+                timer = nil
+                if PV.data then
+                    PV.stop()
+                    say("cleared.")
+                end
+            end)
+            say(("sample paladins and raid for %d s, press Preview again to hide. Nothing is sent or saved."):format(PREVIEW_SECONDS))
+        end
+    end
+
+    ---------------------------------------------------------------------------
     -- Events
     ---------------------------------------------------------------------------
     -- Raid aura changes come in bursts: one redraw per 0.2 s at most
@@ -2690,6 +3064,7 @@ FF.Init("Blessings", function()
     FF.On("GROUP_ROSTER_UPDATE", onRoster)
     -- Last chance before lockdown: write fresh targets into the secure buttons.
     FF.On("PLAYER_REGEN_DISABLED", function()
+        if PV.data then PV.stop() end
         if db.helper or helper then doRefreshHelper() end
     end)
     -- Lockdown over: apply anything that was queued during combat.
