@@ -5,7 +5,7 @@ local M = FF.Module("Waypoints")
 -- (the current step's "goto"), places Blizzard's map waypoint there and
 -- super-tracks it. The game then gives us an on-screen navigation frame
 -- at that spot; we draw a map pin on it with the distance, and an arrow around the screen edge while it is off screen.
--- Also: /ff way <x> <y> [name] for a manual waypoint in the current zone.
+-- Also: /ff way [zone] <x> <y> [name] for a manual waypoint.
 FF.Init("Waypoints", function()
     local readable = FF.readable
     local MEDIA = FF.MEDIA
@@ -21,10 +21,16 @@ FF.Init("Waypoints", function()
     -- Waypoint placement (Blizzard user waypoint + super tracking)
     ---------------------------------------------------------------------------
     local function setWaypoint(mapID, x, y, name, source)
-        if not C_Map.CanSetUserWaypointOnMap(mapID) then
+        if not (mapID and x and y) or x < 0 or x > 100 or y < 0 or y > 100 then
             return false
         end
-        local ok = pcall(C_Map.SetUserWaypoint, UiMapPoint.CreateFromCoordinates(mapID, x / 100, y / 100))
+        local okMap, can = pcall(C_Map.CanSetUserWaypointOnMap, mapID)
+        if not (okMap and can) then
+            return false
+        end
+        local point = UiMapPoint and UiMapPoint.CreateFromCoordinates(mapID, x / 100, y / 100)
+            or { uiMapID = mapID, position = CreateVector2D(x / 100, y / 100) }
+        local ok = pcall(C_Map.SetUserWaypoint, point)
         if not ok then
             return false
         end
@@ -126,23 +132,24 @@ FF.Init("Waypoints", function()
         end
     end
 
-    -- Blizzard's own marker: hidden while ours is up, given back afterwards
+    -- Blizzard's own marker: hidden while ours is up, given back afterwards.
+    -- SuperTrackedFrame is a plain (unprotected) frame; we only Hide it and
+    -- hand it back the way its own code does (shown while a navigation frame
+    -- exists), so its event handling and state are left alone.
     local hidBlizzard
     local function hideBlizzard()
         local st = _G.SuperTrackedFrame
         if not st then
             return
         end
-        if db.hideBlizzard and current and frame and frame:IsShown() then
+        if db.hideBlizzard and current and frame and frame:IsShown() and (db.marker or db.arrow) then
             if st:IsShown() then
                 st:Hide()
                 hidBlizzard = true
             end
         elseif hidBlizzard then
             hidBlizzard = nil
-            if C_SuperTrack.IsSuperTrackingAnything() then
-                st:Show()
-            end
+            st:SetShown(C_Navigation.GetFrame() ~= nil)
         end
     end
 
@@ -174,7 +181,8 @@ FF.Init("Waypoints", function()
             return
         end
         local nx, ny = nav:GetCenter()
-        if not nx then
+        -- same test as Blizzard's marker: no screen position, nothing to draw
+        if not nx or not C_Navigation.HasValidScreenPosition() then
             self.pin:Hide()
             self.arrow:Hide()
             return
@@ -186,7 +194,10 @@ FF.Init("Waypoints", function()
         local dist = yards()
         local near = dist and dist <= db.arrive
         local margin = math.min(w, h) * 0.06
-        local clamped = nx < margin or nx > w - margin or ny < margin or ny > h - margin
+        -- the game pins the navigation frame to the screen edge when the spot
+        -- is off screen (or behind the camera) and says so
+        local clamped = C_Navigation.WasClampedToScreen()
+            or nx < margin or nx > w - margin or ny < margin or ny > h - margin
 
         local r, g, b = colour()
         if near then
@@ -355,10 +366,19 @@ FF.Init("Waypoints", function()
             end
         end
     end
+    -- Arrived at a /ff way point: drop it and go back to following the guide
+    -- (otherwise the manual point would block the guide until 'way clear')
+    local function arrived(_, isWaypoint)
+        if not isWaypoint and current and current.source == "manual" then
+            clearWaypoint()
+            start()
+        end
+    end
     -- only while one of our waypoints is placed
     function M.Watch(on)
         FF.Listen("SUPER_TRACKING_CHANGED", trackingChanged, on)
         FF.Listen("USER_WAYPOINT_UPDATED", waypointChanged, on)
+        FF.Listen("NAVIGATION_DESTINATION_REACHED", arrived, on)
     end
 
     FF.On("FF_READY", function()
@@ -373,29 +393,110 @@ FF.Init("Waypoints", function()
     ---------------------------------------------------------------------------
     -- /ff way
     ---------------------------------------------------------------------------
+    -- TomTom-style: [zone name | #mapID] x y [description], "x, y" and
+    -- "x,y" accepted, and a pasted "/way ..." line works too. /way itself is
+    -- left to TomTom (or whichever addon owns it).
+    local TYPE_RANK = { [3] = 1, [2] = 2, [4] = 3, [6] = 4, [5] = 5, [1] = 6 } -- zone, continent, dungeon, orphan, micro, world
+    local mapIndex
+    local function norm(s)
+        return (s:lower():gsub("[%s%p]", ""))
+    end
+    -- every map name this client knows, built on first use
+    local function maps()
+        if mapIndex then
+            return mapIndex
+        end
+        mapIndex = {}
+        for id = 1, 5000 do
+            local info = C_Map.GetMapInfo(id)
+            local name = info and info.name
+            if readable(name) and type(name) == "string" then
+                local key, rank = norm(name), TYPE_RANK[info.mapType] or 9
+                local cur = mapIndex[key]
+                if key ~= "" and (not cur or rank < cur.rank) then
+                    mapIndex[key] = { id = id, rank = rank, key = key }
+                end
+            end
+        end
+        return mapIndex
+    end
+    local function findMap(text)
+        local id = tonumber(text:match("^#(%d+)$"))
+        if id then
+            return id
+        end
+        local key = norm(text)
+        if key == "" then
+            return
+        end
+        local index = maps()
+        if index[key] then
+            return index[key].id
+        end
+        -- partial name ("orgri", "stranglethorn"): best map type, then shortest name
+        local best
+        for k, e in pairs(index) do
+            if k:find(key, 1, true) and (not best or e.rank < best.rank
+                or (e.rank == best.rank and #k < #best.key)) then
+                best = e
+            end
+        end
+        return best and best.id
+    end
+    local function coord(s)
+        local v = s and (s:match("^%d+%.?%d*$") or s:match("^%.%d+$")) and tonumber(s)
+        if v and v <= 100 then
+            return v
+        end
+    end
+    local function parseWay(text)
+        text = text:gsub("^%s*/[Ww][Aa][Yy]%s+", "")
+        local t = {}
+        for w in text:gsub(",", " "):gmatch("%S+") do
+            t[#t + 1] = w
+        end
+        for i = 1, #t - 1 do
+            local x, y = coord(t[i]), coord(t[i + 1])
+            if x and y then
+                return x, y, i > 1 and table.concat(t, " ", 1, i - 1) or nil,
+                    i + 2 <= #t and table.concat(t, " ", i + 2) or nil
+            end
+        end
+    end
+
     FF.Command("way", function(rest)
-        if rest:lower() == "clear" or rest == "" then
+        local word = rest:lower()
+        if word == "" or word:find("^clear") or word:find("^reset") or word:find("^remove") then
             clearWaypoint()
             start()
             return
         end
-        local x, y, name = rest:gsub(",", " "):match("^%s*([%d%.]+)%s+([%d%.]+)%s*(.-)%s*$")
-        local mapID = C_Map.GetBestMapForUnit("player")
-        if not (x and mapID) then
-            FF.print("Usage: /ff way <x> <y> [name]  or  /ff way clear")
+        local x, y, zone, name = parseWay(rest)
+        if not x then
+            FF.print("Usage: /ff way [zone] <x> <y> [name]  or  /ff way clear")
             return
         end
-        if not setWaypoint(mapID, tonumber(x), tonumber(y), name ~= "" and name or nil, "manual") then
+        local mapID
+        if zone then
+            mapID = findMap(zone)
+            if not mapID then
+                FF.print("Unknown zone: " .. zone)
+                return
+            end
+        else
+            mapID = C_Map.GetBestMapForUnit("player")
+        end
+        if not (mapID and setWaypoint(mapID, x, y, name, "manual")) then
             FF.print("Can't place a waypoint on this map.")
         end
-    end, "waypoint: 'way <x> <y> [name]' in this zone, 'way clear' back to the guide")
+    end, "waypoint: 'way [zone] <x> <y> [name]' (TomTom style), 'way clear' back to the guide")
 
     ---------------------------------------------------------------------------
     -- Settings
     ---------------------------------------------------------------------------
 
     FF.Settings("Waypoints", function(L)
-        L:Desc("Built-in waypoint: follows RestedXP's guide arrow and pins the current step in the world, with an arrow at the screen edge when it's off screen. /ff way <x> <y> places one by hand.")
+        L:Desc("Built-in waypoint: follows RestedXP's guide arrow and pins the current step in the world, with an arrow at the screen edge when it's off screen. /ff way [zone] <x> <y> places one by hand (TomTom-style).")
         local status = L:Custom(22, function(f)
             f.text = FF.Text(f, "small")
             f.text:SetPoint("TOPLEFT", 12, -2)
@@ -412,10 +513,7 @@ FF.Init("Waypoints", function()
         L:Toggle("Follow the RestedXP guide", db, "enabled", { onChange = start })
         L:Buttons({
             { "Point at the current step", function()
-                if current and current.source == "manual" then
-                    clearWaypoint()
-                end
-                current = nil
+                clearWaypoint() -- re-placed (and super-tracked again) by start()
                 start()
             end },
             { "Clear waypoint", function()
