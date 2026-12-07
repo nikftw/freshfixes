@@ -100,6 +100,8 @@ FF.Init("MouseRing", function()
     local frames = {} -- [index] = ring frame
     local lastX, lastY, lastMove = 0, 0, 0
     local outOfRange = {} -- [ring index] = true while its target is out of range
+    local preview -- true while the settings page's Preview forces the rings on
+    local PREVIEW_TIMES = { gcd = 1.5, cast = 2.5, spell = 6 } -- sample sweep per timed kind
 
     ---------------------------------------------------------------------------
     -- Ring frames
@@ -270,7 +272,7 @@ FF.Init("MouseRing", function()
     end
 
     local function updateCooldowns(event, castID)
-        if not holder then
+        if not holder or preview then
             return
         end
         local now = GetTime()
@@ -320,7 +322,7 @@ FF.Init("MouseRing", function()
     end
 
     local function castUpdate(event)
-        if not holder then
+        if not holder or preview then
             return
         end
         -- start / pushback re-read the bar; stop clears it
@@ -530,7 +532,13 @@ FF.Init("MouseRing", function()
         for i, r in ipairs(db.rings) do
             local f = frames[i]
             if f then
-                local show = ringWanted(r, inCombat)
+                local show = preview and r.enabled or ringWanted(r, inCombat)
+                -- preview: timed rings loop a sample sweep, with a short idle gap
+                if preview and show and r.kind ~= "plain" and now >= (f.pvNext or 0) then
+                    local d = PREVIEW_TIMES[r.kind] or 2
+                    f.cd:SetCooldown(now, d)
+                    f.activeUntil, f.pvNext = now + d, now + d + 1
+                end
                 local idle = r.kind ~= "plain" and now >= f.activeUntil
                 if show and idle and r.idle == "hide" then
                     show = false
@@ -547,13 +555,13 @@ FF.Init("MouseRing", function()
     local listenRings -- set up below (needs update itself)
     local function update()
         listenRings()
-        local show = db.enabled and not (db.hideAFK and UnitIsAFK("player"))
-            and not (db.hideMounted and IsMounted())
+        local show = db.enabled and (preview or not (db.hideAFK and UnitIsAFK("player"))
+            and not (db.hideMounted and IsMounted()))
         if show then
             local inCombat = UnitAffectingCombat("player")
             local any = db.dot or db.trail
             for _, r in ipairs(db.rings) do
-                any = any or ringWanted(r, inCombat)
+                any = any or (preview and r.enabled) or ringWanted(r, inCombat)
             end
             show = any
         end
@@ -642,6 +650,45 @@ FF.Init("MouseRing", function()
 
     FF.On("FF_ZONE", update)
     FF.On("FF_READY", update)
+
+    -- Settings page Preview: every enabled ring, the dot and the trail on the
+    -- cursor for 30s whatever their show / hide conditions; timed rings loop
+    -- a sample sweep. Real timers are re-read when it ends.
+    do
+        local timer
+        local function stopPreview()
+            if timer then
+                timer:Cancel()
+                timer = nil
+            end
+            preview = nil
+            for _, f in pairs(frames) do
+                f.cd:Clear()
+                f.activeUntil, f.pvNext = 0, nil
+            end
+            update()
+            castUpdate()
+            FF.print("Mouse ring preview cleared.")
+        end
+        function M.Preview()
+            if preview then
+                stopPreview()
+                return
+            end
+            local any = db.dot or db.trail
+            for _, r in ipairs(db.rings) do
+                any = any or r.enabled
+            end
+            if not (db.enabled and any) then
+                FF.print("Mouse rings: nothing to preview - turn on Enabled and add a ring, the centre dot or the trail.")
+                return
+            end
+            preview = true
+            update()
+            timer = C_Timer.NewTimer(30, stopPreview)
+            FF.print("Mouse ring preview for 30s, press Preview again to hide.")
+        end
+    end
 
     ---------------------------------------------------------------------------
     -- Settings

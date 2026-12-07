@@ -219,6 +219,7 @@ FF.Init("DropCheapest", function()
     -- Window: row 1 = free/total slots · row 2 = exactly N junk icons
     ---------------------------------------------------------------------------
     local win, icons = nil, {}
+    local sample -- settings page Preview: made-up junk list shown instead of the bags
 
     local function showCount()
         return math.max(1, math.min(12, math.floor(tonumber(db.showCount) or 4)))
@@ -251,10 +252,18 @@ FF.Init("DropCheapest", function()
             if not self.it then return end
             FF.SetBorder(self, C.accent)
             GameTooltip:SetOwner(self, "ANCHOR_LEFT")
-            GameTooltip:SetHyperlink(self.it.link)
+            if self.it.sample then
+                GameTooltip:SetItemByID(self.it.itemID)
+            else
+                GameTooltip:SetHyperlink(self.it.link)
+            end
             GameTooltip:AddLine(" ")
             GameTooltip:AddLine("Vendor: " .. money(self.it.value), 1, 0.82, 0)
-            GameTooltip:AddLine("Click to delete", 0.2, 1, 0.2)
+            if self.it.sample then
+                GameTooltip:AddLine("Preview sample - clicking does nothing", 0.6, 0.6, 0.6)
+            else
+                GameTooltip:AddLine("Click to delete", 0.2, 1, 0.2)
+            end
             GameTooltip:Show()
         end)
         b:SetScript("OnLeave", function(self)
@@ -262,7 +271,7 @@ FF.Init("DropCheapest", function()
             GameTooltip:Hide()
         end)
         b:SetScript("OnClick", function(self)
-            if self.it then dropItem(self.it) end
+            if self.it and not self.it.sample then dropItem(self.it) end
         end)
         icons[i] = b
         return b
@@ -310,7 +319,7 @@ FF.Init("DropCheapest", function()
     function M.Refresh()
         if not win or not win:IsShown() then return end
         local n = showCount()
-        local list = findAll(n)
+        local list = sample or findAll(n)
         -- Exactly the configured count of icon slots (empty slots if fewer junk stacks).
         local shown = n
         local free, total = bagFree()
@@ -376,6 +385,46 @@ FF.Init("DropCheapest", function()
         applyChrome()
         win:Show()
         M.Refresh()
+    end
+
+    -- Settings page Preview: the window filled with made-up junk for 30s.
+    -- Sample icons can't be clicked into a delete; the bags are never read for it.
+    do
+        local SAMPLE = { -- itemID, stack, copper each
+            { 2934, 3, 1 }, { 4865, 2, 5 }, { 2589, 4, 13 }, { 117, 5, 6 }, { 159, 6, 6 }, { 2835, 4, 2 },
+            { 2770, 3, 5 }, { 765, 5, 10 }, { 2592, 4, 33 }, { 4306, 2, 150 }, { 774, 1, 100 }, { 818, 1, 150 },
+        }
+        local timer
+        local function stopPreview()
+            if timer then
+                timer:Cancel()
+                timer = nil
+            end
+            sample = nil
+            M.Refresh()
+            FF.print("Drop cheapest preview cleared.")
+        end
+        function M.Preview()
+            if sample then
+                stopPreview()
+                return
+            end
+            if not db.button then
+                FF.print("Drop cheapest: nothing to preview - turn on 'Show the drop window' first.")
+                return
+            end
+            sample = {}
+            for _, s in ipairs(SAMPLE) do
+                sample[#sample + 1] = {
+                    sample = true, itemID = s[1], count = s[2], value = s[2] * s[3], quality = 0,
+                    texture = C_Item.GetItemIconByID(s[1]),
+                }
+            end
+            table.sort(sample, function(a, b) return a.value < b.value end)
+            M.Apply()
+            timer = C_Timer.NewTimer(30, stopPreview)
+            FF.print("Drop cheapest preview for 30s (sample items, nothing is deleted), press Preview again to hide.")
+        end
     end
 
     FF.On("FF_READY", M.Apply)

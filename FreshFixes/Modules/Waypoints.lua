@@ -173,7 +173,64 @@ FF.Init("Waypoints", function()
         return #parts > 0 and table.concat(parts, "  ·  ") or nil
     end
 
+    -- edge arrow pointing at angle ang (radians, 0 = right)
+    local function drawArrow(self, ang, dist, r, g, b)
+        local w, h = UIParent:GetSize()
+        local rx, ry = w * db.edge / 100, h * db.edge / 100
+        self.arrow:ClearAllPoints()
+        self.arrow:SetPoint("CENTER", UIParent, "CENTER", math.cos(ang) * rx, math.sin(ang) * ry)
+        self.arrow:SetSize(db.arrowSize, db.arrowSize)
+        self.arrow.tex:SetRotation(ang - math.pi / 2)
+        self.arrow.edge:SetRotation(ang - math.pi / 2)
+        self.arrow.tex:SetVertexColor(r, g, b)
+        M.Label(self.arrow, distText(dist))
+        self.arrow:Show()
+    end
+
+    -- map pin standing on the spot nx, ny (UIParent units)
+    local function drawPin(self, nx, ny, dist, name, r, g, b)
+        local p = self.pin
+        p:ClearAllPoints()
+        p:SetPoint("BOTTOM", UIParent, "BOTTOMLEFT", nx, ny)
+        local sz = db.markerSize
+        p.tex:SetSize(sz, sz)
+        p.edge:SetSize(sz, sz)
+        p.beam:SetSize(sz * 0.5, sz * 2)
+        p.glow:SetSize(sz * 1.6, sz * 0.6)
+        p.tex:SetVertexColor(r, g, b)
+        p.beam:SetVertexColor(r, g, b, 0.7)
+        p.glow:SetVertexColor(r, g, b)
+        p.name:SetText(name or "")
+        M.Label(p, distText(dist))
+        local a = 1
+        if db.fadeNear and dist and dist < 40 then
+            a = 0.35 + 0.65 * (dist - db.arrive) / math.max(1, 40 - db.arrive)
+        end
+        p:SetAlpha(a)
+        p:Show()
+    end
+
+    -- Settings page Preview: a sample pin on screen and a sample edge arrow,
+    -- each only if turned on. Never placed on the map or super-tracked.
+    local preview
+    local function drawPreview(self)
+        local r, g, b = colour()
+        local w, h = UIParent:GetSize()
+        self.pin:SetShown(db.marker)
+        if db.marker then
+            drawPin(self, w * 0.18, h * 0.55, 120, "Sample waypoint", r, g, b)
+        end
+        self.arrow:SetShown(db.arrow)
+        if db.arrow then
+            drawArrow(self, math.rad(25), 340, r, g, b)
+        end
+    end
+
     local function update(self)
+        if preview then
+            drawPreview(self)
+            return
+        end
         local nav = current and navFrame()
         if not nav then
             self.pin:Hide()
@@ -207,38 +264,10 @@ FF.Init("Waypoints", function()
         end
         if clamped and db.arrow then
             self.pin:Hide()
-            local dx, dy = nx - w / 2, ny - h / 2
-            local ang = math.atan2(dy, dx)
-            local rx, ry = w * db.edge / 100, h * db.edge / 100
-            self.arrow:ClearAllPoints()
-            self.arrow:SetPoint("CENTER", UIParent, "CENTER", math.cos(ang) * rx, math.sin(ang) * ry)
-            self.arrow:SetSize(db.arrowSize, db.arrowSize)
-            self.arrow.tex:SetRotation(ang - math.pi / 2)
-            self.arrow.edge:SetRotation(ang - math.pi / 2)
-            self.arrow.tex:SetVertexColor(r, g, b)
-            M.Label(self.arrow, distText(dist))
-            self.arrow:Show()
+            drawArrow(self, math.atan2(ny - h / 2, nx - w / 2), dist, r, g, b)
         elseif not clamped and db.marker then
             self.arrow:Hide()
-            local p = self.pin
-            p:ClearAllPoints()
-            p:SetPoint("BOTTOM", UIParent, "BOTTOMLEFT", nx, ny)
-            local sz = db.markerSize
-            p.tex:SetSize(sz, sz)
-            p.edge:SetSize(sz, sz)
-            p.beam:SetSize(sz * 0.5, sz * 2)
-            p.glow:SetSize(sz * 1.6, sz * 0.6)
-            p.tex:SetVertexColor(r, g, b)
-            p.beam:SetVertexColor(r, g, b, 0.7)
-            p.glow:SetVertexColor(r, g, b)
-            p.name:SetText(current.name or "")
-            M.Label(p, distText(dist))
-            local a = 1
-            if db.fadeNear and dist and dist < 40 then
-                a = 0.35 + 0.65 * (dist - db.arrive) / math.max(1, 40 - db.arrive)
-            end
-            p:SetAlpha(a)
-            p:Show()
+            drawPin(self, nx, ny, dist, current.name, r, g, b)
         else
             self.pin:Hide()
             self.arrow:Hide()
@@ -345,6 +374,35 @@ FF.Init("Waypoints", function()
         end
         M.Style()
         frame:Show()
+    end
+
+    do
+        local timer
+        local function stopPreview()
+            if timer then
+                timer:Cancel()
+                timer = nil
+            end
+            preview = nil
+            if frame then -- back to the real waypoint, if one is placed and tracked
+                frame:SetShown(current ~= nil and C_SuperTrack.IsSuperTrackingUserWaypoint())
+            end
+            FF.print("Waypoint preview cleared.")
+        end
+        function M.Preview()
+            if preview then
+                stopPreview()
+                return
+            end
+            if not (db.marker or db.arrow) then
+                FF.print("Waypoints: nothing to preview - turn on the marker or the edge arrow.")
+                return
+            end
+            preview = true
+            M.Show()
+            timer = C_Timer.NewTimer(30, stopPreview)
+            FF.print("Waypoint preview for 30s (sample marker and edge arrow), press Preview again to hide.")
+        end
     end
 
     -- Someone else (map click, quest tracking) took over the super tracking

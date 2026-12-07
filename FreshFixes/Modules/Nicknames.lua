@@ -471,22 +471,34 @@ FF.Init("Nicknames", function()
         return { stamp = db.stamp or 0, count = count, hash = hash }
     end
 
+    -- Settings page Preview: made-up group members and replies, shown instead
+    -- of the real ones. Nothing is asked or sent; the real replies stay as they are.
+    local preview -- { members = { { name, class, reply } } } while previewing
+
     function M.RefreshStatus()
         if not statusWin or not statusWin:IsShown() then
             return
         end
-        replies[FF.UnitKey("player") or "?"] = myReply()
+        local members, pool = {}, replies
+        if preview then
+            members, pool = preview.members, preview.replies
+        else
+            replies[FF.UnitKey("player") or "?"] = myReply()
+            for _, u in ipairs(IsInGroup() and FF.GroupUnits() or { "player" }) do
+                members[#members + 1] = { UnitName(u) or "?", select(2, UnitClass(u)), replies[FF.UnitKey(u) or "?"] }
+            end
+        end
         local ref -- the newest push anyone in the group has
-        for _, r in pairs(replies) do
+        for _, r in pairs(pool) do
             if not ref or r.stamp > ref.stamp then
                 ref = r
             end
         end
         local muted = FF.Hex(FF.C.muted)
         local list, current = {}, 0
-        for _, u in ipairs(IsInGroup() and FF.GroupUnits() or { "player" }) do
-            local r = replies[FF.UnitKey(u) or "?"]
-            local e = { name = UnitName(u) or "?", class = select(2, UnitClass(u)), order = 3,
+        for _, m in ipairs(members) do
+            local r = m[3]
+            local e = { name = m[1], class = m[2], order = 3,
                 right = muted .. "off / no add-on|r" }
             if r and r.hash == ref.hash then
                 e.order, e.right = 1, "|cff40ff40up to date|r"
@@ -512,17 +524,78 @@ FF.Init("Nicknames", function()
         statusWin:SetRows(rows)
     end
 
-    function M.Status()
+    local function statusWindow()
         if not statusWin then
             statusWin = FF.ListWindow("NicknameStatus", "Nicknames", 300, 40)
             statusWin.rightWidth = 110
         end
+        return statusWin
+    end
+
+    local stopPreview
+    function M.Status()
+        if preview then
+            stopPreview(true)
+        end
+        statusWindow()
         wipe(replies)
         statusWin:Show()
         if IsInGroup() then
             FF.Send("K", "Q", "GROUP")
         end
         M.RefreshStatus()
+    end
+
+    do
+        local timer, wasShown
+        stopPreview = function(keepOpen)
+            if timer then
+                timer:Cancel()
+                timer = nil
+            end
+            preview = nil
+            if keepOpen or wasShown then
+                M.RefreshStatus() -- back to the real replies
+            else
+                statusWin:Hide()
+            end
+            FF.print("Nicknames preview cleared.")
+        end
+        function M.Preview()
+            if preview then
+                stopPreview()
+                return
+            end
+            local now = GetServerTime()
+            local newest = { stamp = now - 2 * 3600, count = 42, hash = "a1b2c3" }
+            local older = { stamp = now - 9 * 86400, count = 37, hash = "0f1e2d" }
+            local oldest = { stamp = now - 40 * 86400, count = 12, hash = "77aa01" }
+            preview = {
+                replies = { newest, older, oldest },
+                members = {
+                    { "Aria Stormwind", "MAGE", newest }, { "Brom Ironfist", "WARRIOR", newest },
+                    { "Tilda Thornbrook", "DRUID", newest }, { "Lio Brightmane", "PALADIN", newest },
+                    { "Kael Dawnwhisper", "PRIEST", older }, { "Sera Moonsong", "HUNTER", oldest },
+                    { "Grek Bonecrusher", "ROGUE" }, { "Vex Shadowmere", "WARLOCK" },
+                },
+            }
+            wasShown = statusWin and statusWin:IsShown()
+            statusWindow():Show()
+            M.RefreshStatus()
+            timer = C_Timer.NewTimer(30, function()
+                timer = nil
+                stopPreview()
+            end)
+            FF.print("Nicknames preview for 30s (sample group, nothing is sent), press Preview again to hide.")
+            -- one sample chat line, printed locally only
+            if db.chat then
+                local name, nick = "Aria Stormwind", "Ari"
+                local decorated = "[" .. FF.ClassColor("MAGE", name) .. "]"
+                print(("|cff40ff40[Guild]|r %s|cff40ff40: anyone up for Scholomance?|r"):format(swapName(decorated, nick) or decorated))
+            else
+                FF.print("Nicknames in chat are off, so chat shows real names.")
+            end
+        end
     end
 
     FF.OnComm("K", function(payload, channel, display, senderKey)
