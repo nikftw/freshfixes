@@ -17,21 +17,59 @@ FF.Init("Resurrect", function()
     })
     local ROW = 18
 
-    -- Resurrection spells by name (every rank shares the name)
-    local RES = {
-        ["Resurrection"] = true, ["Redemption"] = true, ["Ancestral Spirit"] = true,
-        ["Revive"] = true, ["Rebirth"] = true, ["Raise Ally"] = true, ["Resuscitate"] = true,
-        ["Return"] = true, ["Revitalize"] = true, ["Mass Resurrection"] = true, ["Absolution"] = true,
-        ["Ancestral Vision"] = true, ["Reawaken"] = true, ["Mass Return"] = true,
-    }
-
     local spellName = C_Spell.GetSpellName
+    -- Forever chat API; the global SendChatMessage is only a deprecation shim
+    local sendChat = C_ChatInfo and C_ChatInfo.SendChatMessage or SendChatMessage
 
-    local function isGroupUnit(u)
-        return type(u) == "string" and (u == "player" or u:find("^raid%d") or u:find("^party%d")) and true or false
+    -- Resurrection casts, every rank up to level 60 (wowhead.com/forever).
+    -- Soulstone Resurrection is left out: it's cast on a living player.
+    local RES = {}
+    for _, id in ipairs({
+        2006, 2010, 10880, 10881, 20770, -- Resurrection (Priest)
+        7328, 10322, 10324, 20772, 20773, -- Redemption (Paladin)
+        2008, 20609, 20610, 20776, 20777, -- Ancestral Spirit (Shaman)
+        20484, 20739, 20742, 20747, 20748, -- Rebirth (Druid)
+    }) do
+        RES[id] = true
+    end
+    -- Same spells by (localized) name, for any rank Forever adds
+    local RES_NAME = {}
+    for id in pairs(RES) do
+        local n = spellName(id)
+        if n then
+            RES_NAME[n] = true
+        end
+    end
+    local function isRes(id)
+        if not id or not readable(id) then
+            return false
+        end
+        if RES[id] then
+            return true
+        end
+        local n = spellName(id)
+        return n and readable(n) and RES_NAME[n] or false
     end
 
-    local casts = {} -- [caster unit name] = { caster, class, target, startT, endT, done }
+    -- Group members by their own token. In a group the player also fires as
+    -- raidN/partyN: only "player" counts for us (else our bar gets re-guessed).
+    local function isGroupUnit(u)
+        if type(u) ~= "string" then
+            return false
+        end
+        if u == "player" then
+            return true
+        end
+        return (u:find("^raid%d+$") or u:find("^party%d$")) and not UnitIsUnit(u, "player") or false
+    end
+
+    -- Encounter chat lockdown: addon messages would only go out after the
+    -- fight, when the cast is long over
+    local function chatLocked()
+        return C_ChatInfo.InChatMessagingLockdown and C_ChatInfo.InChatMessagingLockdown() or false
+    end
+
+    local casts = {} -- [caster unit name] = { caster, class, target, startT, endT, guid, done, stopT }
     local display, rows = nil, {}
 
     ---------------------------------------------------------------------------
@@ -102,9 +140,11 @@ FF.Init("Resurrect", function()
         local now = GetTime()
         local list = {}
         for key, c in pairs(casts) do
-            if c.done and now > c.done + 2 then
+            -- done: shown 2s. Stopped without success, or never heard from
+            -- again (events hidden mid-encounter): dropped.
+            if c.done and now > c.done + 2 or not c.done and (c.stopT and now > c.stopT + 1 or now > c.endT + 2) then
                 casts[key] = nil
-            else
+            elseif c.done or not c.stopT then
                 list[#list + 1] = c
             end
         end
@@ -180,23 +220,38 @@ FF.Init("Resurrect", function()
         end
         local channel = db.channel ~= "auto" and db.channel or (IsInRaid() and "RAID" or "PARTY")
         local msg = db.message:gsub("%%t", target or "someone")
-        pcall(SendChatMessage, msg, channel)
+        pcall(sendChat, msg, channel)
         if db.whisper and (whisperTo or target) then
-            pcall(SendChatMessage, db.whisperText, "WHISPER", nil, whisperTo or target)
+            pcall(sendChat, db.whisperText, "WHISPER", nil, whisperTo or target)
         end
     end
 
     -- Who a res is actually cast on. Ours: UNIT_SPELLCAST_SENT names the cast
     -- target (mouseover / @target macros included). Others: the game doesn't
     -- say, so their target if it's dead, else a dead group member with an
-    -- incoming res that no bar shows yet.
-    local sentTarget -- name from our last SENT res
+    -- incoming res that no bar shows yet (INCOMING_RESURRECT_CHANGED fills
+    -- it in later when the cast start came first).
+    local sentTarget, sentGUID -- name and cast from our last SENT res
     local function unitFor(name)
         for _, u in ipairs(FF.GroupUnits()) do
-            if UnitName(u) == name then
+            local n = UnitName(u)
+            if readable(n) and n == name then
                 return u
             end
         end
+    end
+    local function taken()
+        local t = {}
+        for _, c in pairs(casts) do
+            if c.target and not c.stopT then
+                t[c.target] = true
+            end
+        end
+        return t
+    end
+    local function incoming(u)
+        local has = UnitHasIncomingResurrection and UnitHasIncomingResurrection(u)
+        return readable(has) and has and true or false
     end
     local function guessTarget(unit)
         local t = unit .. "target"
@@ -206,41 +261,71 @@ FF.Init("Resurrect", function()
                 return n, select(2, UnitClass(t))
             end
         end
-        local taken = {}
-        for _, c in pairs(casts) do
-            if c.target then
-                taken[c.target] = true
-            end
-        end
+        local busy = taken()
         for _, u in ipairs(FF.GroupUnits()) do
             local n = UnitName(u)
-            local has = UnitHasIncomingResurrection and UnitHasIncomingResurrection(u)
-            if readable(n) and not taken[n] and UnitIsDeadOrGhost(u) and readable(has) and has then
+            if readable(n) and not busy[n] and UnitIsDeadOrGhost(u) and incoming(u) then
                 return n, select(2, UnitClass(u))
             end
         end
     end
 
+    -- Our cast stopped. SUCCEEDED can arrive just after STOP, so wait a
+    -- moment before telling the group it was cancelled.
+    local function ownStopped(caster, c)
+        C_Timer.After(0.5, function()
+            if casts[caster] == c and not c.done then
+                casts[caster] = nil
+                if c.told and IsInGroup() and not chatLocked() then
+                    FF.Send("Y", "X", "GROUP")
+                end
+            end
+        end)
+    end
+
     tracker:SetScript("OnEvent", function(_, event, unit, a2, a3, a4)
         if event == "UNIT_SPELLCAST_SENT" then
-            local name = readable(a4) and spellName(a4)
-            if name and RES[name] then
+            -- unit, target name, castGUID, spellID
+            if isRes(a4) then
                 sentTarget = readable(a2) and a2 ~= "" and a2 or nil
+                sentGUID = readable(a3) and a3 or nil
             end
             return
         end
-        local spellID = a3
-        if not isGroupUnit(unit) or not readable(spellID) then
+        if event == "INCOMING_RESURRECT_CHANGED" then
+            -- a res landed on someone: give it to a bar that has no target yet
+            if not isGroupUnit(unit) or not UnitIsDeadOrGhost(unit) or not incoming(unit) then
+                return
+            end
+            local n = UnitName(unit)
+            if not readable(n) or taken()[n] then
+                return
+            end
+            local best
+            for _, c in pairs(casts) do
+                if not c.target and not c.done and not c.stopT and (not best or c.startT > best.startT) then
+                    best = c
+                end
+            end
+            if best then
+                best.target = n
+                local cls = select(2, UnitClass(unit))
+                best.targetClass = readable(cls) and cls or nil
+            end
             return
         end
-        local name = spellName(spellID)
-        if not name or not readable(name) or not RES[name] then
+        -- unit, castGUID, spellID (secret while spellcasts are restricted)
+        local guid, spellID = a2, a3
+        if not isGroupUnit(unit) or not isRes(spellID) then
             return
         end
+        guid = readable(guid) and guid or nil
         local caster = UnitName(unit)
         if not caster or not readable(caster) then
             return
         end
+        local mine = unit == "player"
+        local c = casts[caster]
         if event == "UNIT_SPELLCAST_START" or event == "UNIT_SPELLCAST_CHANNEL_START" then
             local startMS, endMS
             if event == "UNIT_SPELLCAST_START" then
@@ -248,13 +333,17 @@ FF.Init("Resurrect", function()
             else
                 startMS, endMS = select(4, UnitChannelInfo(unit))
             end
-            local target, targetClass
-            if UnitIsUnit(unit, "player") and sentTarget then
+            local target, targetClass, whisperTo
+            if mine and sentTarget and (not sentGUID or not guid or sentGUID == guid) then
+                whisperTo = sentTarget
                 target = sentTarget:match("^[^%-]+")
                 local tu = unitFor(target)
                 targetClass = tu and select(2, UnitClass(tu))
             else
                 target, targetClass = guessTarget(unit)
+            end
+            if mine then
+                sentTarget, sentGUID = nil, nil
             end
             if not readable(targetClass) then
                 targetClass = nil
@@ -262,38 +351,43 @@ FF.Init("Resurrect", function()
             local now = GetTime()
             local s = (readable(startMS) and startMS) and startMS / 1000 or now
             local e = (readable(endMS) and endMS) and endMS / 1000 or now + 10
-            casts[caster] = { caster = caster, class = select(2, UnitClass(unit)), target = target, targetClass = targetClass, startT = s, endT = e }
-            if UnitIsUnit(unit, "player") and myAnnounced ~= s then
-                myAnnounced = s
-                announce(target, sentTarget)
-                sentTarget = nil
-                if IsInGroup() and target then
+            local class = select(2, UnitClass(unit))
+            c = { caster = caster, class = readable(class) and class or nil, target = target, targetClass = targetClass,
+                startT = s, endT = e, guid = guid }
+            casts[caster] = c
+            if mine and myAnnounced ~= (guid or s) then
+                myAnnounced = guid or s
+                announce(target, whisperTo)
+                if IsInGroup() and target and not chatLocked() then
+                    c.told = true
                     FF.Send("Y", ("S%s:%d"):format(target, math.floor((e - s) * 1000)), "GROUP")
                 end
             end
             if db.track and windowOpen() then
                 wake()
             end
-        elseif event == "UNIT_SPELLCAST_SUCCEEDED" then
-            if casts[caster] then
-                casts[caster].done = GetTime()
-            end
-        elseif UnitIsUnit(unit, "player") and casts[caster] and not casts[caster].done and IsInGroup() then
-            casts[caster] = nil
-            FF.Send("Y", "X", "GROUP")
-        else -- stopped, interrupted or failed
-            if casts[caster] and not casts[caster].done then
-                casts[caster] = nil
+            return
+        end
+        -- only the cast this bar is for (spamming the button fails other casts)
+        if not c or c.done or (guid and c.guid and guid ~= c.guid) then
+            return
+        end
+        if event == "UNIT_SPELLCAST_SUCCEEDED" then
+            c.done = GetTime()
+        elseif not c.stopT then -- STOP / CHANNEL_STOP: also after an interrupt or failure
+            c.stopT = GetTime()
+            if mine then
+                ownStopped(caster, c)
             end
         end
     end)
 
     -- A caster told us who they're resurrecting: fix (or add) their bar
-    FF.OnComm("Y", function(payload, channel, display, key)
+    FF.OnComm("Y", function(payload, channel, who, key)
         if key == FF.UnitKey("player") or channel == "GUILD" or channel == "WHISPER" or not db.track or not windowOpen() then
             return
         end
-        local caster = display:match("^[^%-]+")
+        local caster = who:match("^[^%-]+")
         if payload == "X" then
             if casts[caster] and not casts[caster].done then
                 casts[caster] = nil
@@ -305,14 +399,17 @@ FF.Init("Resurrect", function()
             return
         end
         local tu = unitFor(target)
+        local tc = tu and select(2, UnitClass(tu))
+        tc = readable(tc) and tc or nil
         local c = casts[caster]
-        if c and not c.done then
-            c.target, c.targetClass = target, tu and select(2, UnitClass(tu)) or c.targetClass
+        if c and not c.done and not c.stopT then
+            c.target, c.targetClass = target, tc or c.targetClass
         else
             local u = FF.UnitByKey(key)
+            local class = u and select(2, UnitClass(u))
             local now = GetTime()
-            casts[caster] = { caster = caster, class = u and select(2, UnitClass(u)), target = target,
-                targetClass = tu and select(2, UnitClass(tu)), startT = now, endT = now + tonumber(ms) / 1000 }
+            casts[caster] = { caster = caster, class = readable(class) and class or nil, target = target,
+                targetClass = tc, startT = now, endT = now + tonumber(ms) / 1000 }
         end
         wake()
     end)
@@ -322,7 +419,7 @@ FF.Init("Resurrect", function()
         if (db.track or db.announce) and windowOpen() then
             -- STOP / CHANNEL_STOP also fire after an interrupt or failure
             for _, ev in ipairs({ "UNIT_SPELLCAST_START", "UNIT_SPELLCAST_CHANNEL_START", "UNIT_SPELLCAST_SUCCEEDED",
-                "UNIT_SPELLCAST_STOP", "UNIT_SPELLCAST_CHANNEL_STOP" }) do
+                "UNIT_SPELLCAST_STOP", "UNIT_SPELLCAST_CHANNEL_STOP", "INCOMING_RESURRECT_CHANGED" }) do
                 tracker:RegisterEvent(ev)
             end
             tracker:RegisterUnitEvent("UNIT_SPELLCAST_SENT", "player")
