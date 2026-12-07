@@ -13,6 +13,7 @@ Comms.lua
 Skin.lua
 TextBox.lua
 UI.lua
+Movers.lua
 Group.lua
 Options.lua
 Profiles.lua
@@ -42,3 +43,5 @@ Modules\DropCheapest.lua
 Modules\DebuffTracker.lua
 Modules\NpcMarks.lua
 Modules\Blessings.lua
+Modules\TimeToKill.lua
+Modules\Auras.lua

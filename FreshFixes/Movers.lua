@@ -1,0 +1,3 @@
+local _, FF = ...
+
+-- Shared move mode (/ff move): unlocks every Fresh Fixes frame at once.
