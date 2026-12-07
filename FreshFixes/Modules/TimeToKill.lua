@@ -49,17 +49,14 @@ FF.Init("TimeToKill", function()
     local CAP = 5999 -- 99:59
     local TICK = 0.5
 
-    -- Seconds where the secret curves change value: every second up to 3 min,
-    -- then every 5 s up to 15 min, then every 30 s.
+    -- Seconds where the secret curves change value (a curve holds at most 256
+    -- points): every second up to 1 min, 5 s up to 5 min, 15 s up to 15 min,
+    -- 30 s up to 30 min, then every minute.
     local BREAKS = {}
-    for s = 0, 180 do
-        BREAKS[#BREAKS + 1] = s
-    end
-    for s = 185, 900, 5 do
-        BREAKS[#BREAKS + 1] = s
-    end
-    for s = 930, CAP - 1, 30 do
-        BREAKS[#BREAKS + 1] = s
+    for _, r in ipairs({ { 0, 59, 1 }, { 60, 295, 5 }, { 300, 885, 15 }, { 900, 1770, 30 }, { 1800, CAP - 1, 60 } }) do
+        for s = r[1], r[2], r[3] do
+            BREAKS[#BREAKS + 1] = s
+        end
     end
     BREAKS[#BREAKS + 1] = CAP
 
