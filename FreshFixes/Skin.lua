@@ -425,8 +425,21 @@ local function openMenu(owner, options, onPick)
             it.hl = it:CreateTexture(nil, "HIGHLIGHT")
             it.hl:SetAllPoints()
             it.hl:SetColorTexture(1, 1, 1, 0.08)
+            -- options may carry item = itemID: hovering shows the item tooltip
+            it:SetScript("OnEnter", function(self)
+                local id = self.opt and self.opt.item
+                if id then
+                    GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
+                    GameTooltip:SetItemByID(id)
+                    GameTooltip:Show()
+                end
+            end)
+            it:SetScript("OnLeave", function()
+                GameTooltip:Hide()
+            end)
             menu.items[i] = it
         end
+        it.opt = opt
         it:SetPoint("TOPLEFT", 1, -1 - (i - 1) * 20)
         it:SetPoint("RIGHT", -1, 0)
         it.text:ClearAllPoints()
@@ -454,7 +467,7 @@ local function openMenu(owner, options, onPick)
     menu:Show()
 end
 
--- options = { {value, label}, ... }; onPick(value)
+-- options = { {value, label, item = itemID?}, ... }; onPick(value)
 function UI.OpenMenu(owner, options, onPick)
     openMenu(owner, options, onPick)
 end

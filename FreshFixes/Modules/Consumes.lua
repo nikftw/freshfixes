@@ -1372,7 +1372,7 @@ FF.Init("Consumes", function()
         for _, g in ipairs(TYPES[t].pool) do
             for _, id in ipairs(POOL[g]) do
                 if not has(have, id) then
-                    opts[#opts + 1] = { id, iconText(C_Item.GetItemIconByID(id), itemName(id)) }
+                    opts[#opts + 1] = { id, iconText(C_Item.GetItemIconByID(id), itemName(id)), item = id }
                 end
             end
         end
