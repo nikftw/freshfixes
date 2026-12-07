@@ -164,9 +164,6 @@ FF.MapIcons = {
     { "FlightN", 0, 1857.6, -3658.5, "Crown Guard Tower, Eastern Plaguelands", "Flight point" },
     { "FlightN", 1, 5283.2, -3306.7, "Summit of Eternity, Mount Hyjal", "Flight point" },
     { "FlightH", 0, -7923.7, -4783.0, "Rog'mar, Riverglades", "Flight point" },
-    { "FlightH", 0, -6554.9, -1100.1, "zzOLDBolder'ok, Riverglades", "Flight point" },
-    { "FlightA", 0, -711.5, -515.5, "zzOLDRiverglades, Farholde Keep", "Flight point" },
-    { "FlightN", 1, -894.6, -3773.0, "zzOLDPowderfuse Port, Riverglades", "Flight point" },
     { "FlightN", 1, 4393.5, -2836.4, "Tainted Foothills, Mount Hyjal", "Flight point" },
     { "FlightA", 0, -9104.1, -4830.5, "Farholde Keep, Riverglades", "Flight point" },
 }

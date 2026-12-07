@@ -189,7 +189,7 @@ FF.Init("Map", function()
         local a, b, _, inst = UnitPosition("player")
         local map = C_Map.GetBestMapForUnit("player")
         local real = map and C_Map.GetPlayerMapPosition(map, "player")
-        if not (readable(a) and a and real and inst) then
+        if not (readable(a) and readable(b) and readable(inst) and a and b and real and inst) then
             return
         end
         local rx, ry = real:GetXY()
@@ -224,7 +224,7 @@ FF.Init("Map", function()
     local faction = UnitFactionGroup("player")
     local TRAVEL = { Boat = true, Zeppelin = true, Tram = true, Portal = true }
     -- side: "A" / "H" / "N" (or nil) - whose icon it is
-    local function wanted(kind, side)
+    local function wantedKind(kind, side)
         if kind:find("^Flight") then
             side = kind:sub(-1)
             if not db.flights then
@@ -285,13 +285,9 @@ FF.Init("Map", function()
             end
         end
 
-        -- Zone crossings, boats and portals open the zone they lead to
-        function FreshFixesMapPinMixin:OnMouseClickAction(button)
-            local link = self.icon and self.icon[8]
-            if button == "LeftButton" and type(link) == "number" and link > 0 then
-                self:GetMap():SetMapID(link)
-            end
-        end
+        -- No click-to-open-zone: SetMapID from addon code taints the map's
+        -- mapID, and every pin Blizzard acquires later reads it, so its
+        -- protected SetPassThroughButtons gets blocked in combat.
 
         function FreshFixesMapPinMixin:OnMouseLeave()
             FF.HideTip()
@@ -326,6 +322,39 @@ FF.Init("Map", function()
                 if not info or (info.mapType or 0) < 3 then
                     return -- zones, cities and dungeons only (not continents)
                 end
+                -- Don't double up on what Blizzard's own providers draw here
+                local blizFlights, entrances = false, nil
+                if C_TaxiMap and C_TaxiMap.ShouldMapShowTaxiNodes then
+                    local ok, shows = pcall(C_TaxiMap.ShouldMapShowTaxiNodes, mapID)
+                    blizFlights = ok and shows
+                end
+                if GetCVarBool("showDungeonEntrancesOnMap") and C_EncounterJournal
+                    and C_EncounterJournal.GetDungeonEntrancesForMap then
+                    local ok, list = pcall(C_EncounterJournal.GetDungeonEntrancesForMap, mapID)
+                    entrances = ok and list
+                end
+                -- Blizzard's dungeon entrance pin already sits on this spot
+                local function blizEntrance(kind, x, y)
+                    if type(entrances) ~= "table" or (kind ~= "Dungeon" and kind ~= "Raid") then
+                        return false
+                    end
+                    for _, e in ipairs(entrances) do
+                        local ex, ey
+                        if e.position then
+                            ex, ey = e.position:GetXY()
+                        end
+                        if ex and math.abs(ex - x) + math.abs(ey - y) < 0.04 then
+                            return true
+                        end
+                    end
+                    return false
+                end
+                local function wanted(kind, side)
+                    if blizFlights and kind:find("^Flight") then
+                        return false
+                    end
+                    return wantedKind(kind, side)
+                end
                 local function add(icon)
                     if wanted(icon[1]) then
                         local x, y = toMap(icon, mapID)
@@ -336,7 +365,7 @@ FF.Init("Map", function()
                 end
                 -- Hand-placed icons for this zone (Leatrix data), already in map coordinates
                 for _, icon in ipairs(FF.MapZoneIcons and FF.MapZoneIcons[mapID] or {}) do
-                    if wanted(icon[1], icon[2]) then
+                    if wanted(icon[1], icon[2]) and not blizEntrance(icon[1], icon[3], icon[4]) then
                         map:AcquirePin(TEMPLATE, icon, icon[3], icon[4])
                     end
                 end
@@ -362,6 +391,9 @@ FF.Init("Map", function()
             BattlefieldMapFrame:HookScript("OnShow", function()
                 hookExploration(BattlefieldMapFrame)
             end)
+            if BattlefieldMapFrame:IsShown() then
+                hookExploration(BattlefieldMapFrame)
+            end
         end
     end
 
@@ -408,14 +440,12 @@ FF.Init("Map", function()
         L:Toggle("Dungeon and raid entrances", db, "instances", { dep = on, onChange = refreshIcons, indent = 12 })
         L:Toggle("Spirit healers", db, "spirits", { dep = on, onChange = refreshIcons, indent = 12 })
         L:Toggle("Boats, zeppelins, trams and portals", db, "travel", { dep = on, onChange = refreshIcons, indent = 12 })
-        L:Toggle("Zone crossings (click to open)", db, "arrows", { dep = on, onChange = refreshIcons, indent = 12 })
+        L:Toggle("Zone crossings", db, "arrows", { dep = on, onChange = refreshIcons, indent = 12 })
         L:Toggle("Only my faction's travel points", db, "myFactionOnly", { dep = on, onChange = refreshIcons })
 
         L:Header("World map frame")
-        L:Slider("Map scale", mdb, "scale", 0.4, 1.5, 0.05, { onChange = M.applyScale })
+        L:Slider("Map scale (windowed map)", mdb, "scale", 0.4, 1.5, 0.05, { onChange = M.applyScale })
         L:Toggle("Disable map fade while moving", mdb, "noFade", { onChange = M.applyFade })
-        L:Buttons({ { "Unlock / lock map", function()
-            mdb.unlock = not mdb.unlock
-        end } })
+        L:Toggle("Unlock map (drag it by the title bar)", mdb, "unlock", { onChange = M.setUnlock })
     end)
 end)
