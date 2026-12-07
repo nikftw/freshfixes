@@ -11,8 +11,7 @@ local M = FF.Module("Consumes")
 FF.Init("Consumes", function()
     local readable = FF.readable
     local db = FF.DB("consumes", {
-        flask = true, elixir = true, food = true, weapon = true, other = false, healthstone = true,
-        raidBuffs = true, durability = true, bar = true,
+        bar = true,
         onReadyCheck = true, onRaidZone = true, raidTimer = false, raidInterval = 120, barTips = false,
         minMinutes = 5, minDurability = 30,
         raidWarning = false, sound = false, soundKit = "RAID_WARNING",
@@ -25,6 +24,10 @@ FF.Init("Consumes", function()
     db.lists = db.lists or {}
     db.migrated = db.migrated or {} -- [class] = true once the old custom fields were moved into lists
     db.potion = nil
+    -- The "What to check" toggles are gone: your list is what gets checked
+    for _, k in ipairs({ "flask", "elixir", "food", "weapon", "other", "healthstone", "raidBuffs", "durability" }) do
+        db[k] = nil
+    end
     -- Potions and runes are no longer tracked: drop them from edited lists too
     for _, specs in pairs(db.lists) do
         for _, lines in pairs(specs) do
@@ -506,16 +509,11 @@ FF.Init("Consumes", function()
         return list
     end
 
-    -- The slots to check and show (settings, healthstone only with a warlock;
-    -- sample = the preview, whose sample raid has one)
+    -- The slots to check and show: your list, plus a healthstone with a warlock
+    -- in the group (sample = the preview, whose sample raid has one)
     local function wanted(sample)
-        local list = {}
-        for _, s in ipairs(specSlots()) do
-            if db[s.cat] then
-                list[#list + 1] = s
-            end
-        end
-        if db.healthstone and (sample or groupHasClass("WARLOCK")) then
+        local list = specSlots()
+        if sample or groupHasClass("WARLOCK") then
             list[#list + 1] = HEALTHSTONE
         end
         return list
@@ -657,30 +655,26 @@ FF.Init("Consumes", function()
             end
         end
         local missingBuffs = {}
-        if db.raidBuffs then
-            for _, b in ipairs(RAID_BUFFS) do
-                if groupHasClass(b.class) then
-                    local found = false
-                    for _, n in ipairs(b.names) do
-                        if buffNames[n] then
-                            found = true
-                        end
+        for _, b in ipairs(RAID_BUFFS) do
+            if groupHasClass(b.class) then
+                local found = false
+                for _, n in ipairs(b.names) do
+                    if buffNames[n] then
+                        found = true
                     end
-                    if not found then
-                        missingBuffs[#missingBuffs + 1] = b.label
-                    end
+                end
+                if not found then
+                    missingBuffs[#missingBuffs + 1] = b.label
                 end
             end
         end
         local low
-        if db.durability then
-            for slot = 1, 18 do
-                local cur, max = GetInventoryItemDurability(slot)
-                if cur and max and max > 0 then
-                    local pct = cur / max * 100
-                    if pct < db.minDurability then
-                        low = math.min(low or 100, math.floor(pct))
-                    end
+        for slot = 1, 18 do
+            local cur, max = GetInventoryItemDurability(slot)
+            if cur and max and max > 0 then
+                local pct = cur / max * 100
+                if pct < db.minDurability then
+                    low = math.min(low or 100, math.floor(pct))
                 end
             end
         end
@@ -912,11 +906,24 @@ FF.Init("Consumes", function()
         return cat.item and C_Item.GetItemIconByID(cat.item) or 134400
     end
 
-    -- Report columns: the categories you check (each player reports against their own spec)
-    local function windowCats()
+    -- Report columns: the categories in your list, plus any a report lacks (each
+    -- player reports against their own list; a category it has no line of counts
+    -- as had), and the healthstone with a warlock in the group
+    local function windowCats(list)
+        local on = {}
+        for _, s in ipairs(specSlots()) do
+            on[s.cat] = true
+        end
+        for _, r in pairs(list) do
+            for _, c in ipairs(CATS) do
+                if not r.have:find(c.flag, 1, true) then -- missing or expiring
+                    on[c.key] = true
+                end
+            end
+        end
         local cats = {}
         for _, c in ipairs(CATS) do
-            if db[c.key] and (c.key ~= "healthstone" or pv.on or groupHasClass("WARLOCK")) then
+            if c.key == "healthstone" and (pv.on or groupHasClass("WARLOCK")) or c.key ~= "healthstone" and on[c.key] then
                 cats[#cats + 1] = c
             end
         end
@@ -928,7 +935,7 @@ FF.Init("Consumes", function()
         if not win or not win:IsShown() then
             return
         end
-        local cats, list, short = windowCats(), {}, 0
+        local cats, list, short = windowCats(pv.on and pv.reports or reports), {}, 0
         if pv.on then
             for _, r in ipairs(pv.silent) do
                 list[#list + 1] = r
@@ -1197,14 +1204,6 @@ FF.Init("Consumes", function()
                 stop()
                 return
             end
-            local any = false
-            for _, c in ipairs(CATS) do
-                any = any or db[c.key]
-            end
-            if not any then
-                FF.print('Nothing to preview: turn on at least one category under "What to check"')
-                return
-            end
             pv.on, pv.restore = true, false
             pv.barWas, pv.winWas = bar and bar:IsShown(), win and win:IsShown()
             pv.reports, pv.silent = {}, {}
@@ -1228,8 +1227,7 @@ FF.Init("Consumes", function()
                 end
             end
             if db.raidWarning then
-                local list = problems(pv.states, db.raidBuffs and { "Mark of the Wild" } or nil,
-                    db.durability and math.max(1, db.minDurability - 7) or nil, true)
+                local list = problems(pv.states, { "Mark of the Wild" }, math.max(1, db.minDurability - 7), true)
                 if #list > 0 then
                     FF.Alert("Missing: " .. table.concat(list, ", "))
                 end
@@ -1413,7 +1411,19 @@ FF.Init("Consumes", function()
         return spell and ("item %d · buff %d"):format(id, spell) or ("item %d · buff read from the item"):format(id)
     end
 
-    local CHECK_LABEL = { flask = "Flask", elixir = "Elixirs", food = "Food", weapon = "Weapon buffs", other = "Other buffs and items" }
+    -- The game's own tooltip for an item (or a buff by spell ID)
+    local function gameTipEnter(self)
+        GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
+        if self.itemID then
+            GameTooltip:SetItemByID(self.itemID)
+        else
+            GameTooltip:SetSpellByID(self.spellID)
+        end
+        GameTooltip:Show()
+    end
+    local function gameTipLeave()
+        GameTooltip:Hide()
+    end
 
     -- One line of the list: its type, then each consumable it accepts
     local function lineBlock(L, spec, i, l)
@@ -1435,11 +1445,6 @@ FF.Init("Consumes", function()
             head:SetPoint("TOPLEFT", 8, -8)
             head:SetText(("%d.  %s"):format(i, t.title:upper()))
             head:SetTextColor(C.accent[1], C.accent[2], C.accent[3])
-            if not db[t.cat] then
-                local off = FF.Text(box, "small")
-                off:SetPoint("LEFT", head, "RIGHT", 8, 0)
-                off:SetText(muted(('not checked - "%s" is off under What to check'):format(CHECK_LABEL[t.cat])))
-            end
             local x = FF.UI.CloseButton(box, function()
                 table.remove(editList(spec), i)
                 listChanged()
@@ -1482,6 +1487,14 @@ FF.Init("Consumes", function()
                 else
                     text:SetText(iconText(136243, ('Buff named "%s"'):format(tostring(e.buff))) .. "   " .. muted("buff name"))
                 end
+                if e.item or type(e.buff) == "number" then
+                    local hit = CreateFrame("Frame", nil, box)
+                    hit:SetAllPoints(text)
+                    hit:EnableMouse(true)
+                    hit.itemID, hit.spellID = e.item, e.buff
+                    hit:SetScript("OnEnter", gameTipEnter)
+                    hit:SetScript("OnLeave", gameTipLeave)
+                end
                 local rm = FF.UI.CloseButton(box, function()
                     local line = editList(spec)[i]
                     if e.item then
@@ -1512,6 +1525,20 @@ FF.Init("Consumes", function()
 
     FF.Settings("Consumes", function(L)
         local spec = currentSpec()
+        L:Custom(42, function(f)
+            local b = FF.UI.Button(f, "Raid check", 150, 30, function() M.RaidCheck() end,
+                "Ask everyone to report and list who is missing what")
+            b:SetPoint("TOPLEFT", 12, -6)
+            FF.SetBorder(b, C.accent)
+            b:HookScript("OnLeave", function(self)
+                FF.SetBorder(self, C.accent)
+            end)
+            local d = FF.Text(f, "small")
+            d:SetPoint("LEFT", b, "RIGHT", 12, 0)
+            d:SetPoint("RIGHT", -12, 0)
+            d:SetJustifyH("LEFT")
+            d:SetText(muted("Asks every Fresh Fixes user in your group to report and opens a window of who is missing what."))
+        end)
         L:Header("Your consumables")
         L:Desc("Pick the spec you play: its suggested list (the template) appears below. Edit it freely - remove lines, add lines, or change which consumables a line accepts. Edits are saved as your own list for this class and spec; the template stays as it is.")
         if SPECS[myClass] then
@@ -1597,31 +1624,17 @@ FF.Init("Consumes", function()
             { "List my buffs + IDs", function() FF.Run("cons buffs") end, "Prints every buff you have now with its spell ID" },
         })
 
-        L:Header("What to check")
-        L:Desc("Turn whole categories on or off for every list. The letter is the column in the raid check window.")
-        L:Toggle("Flask  (F)", db, "flask")
-        L:Toggle("Elixirs  (E)", db, "elixir")
-        L:Toggle("Food  (D)", db, "food", { tip = "Any Well Fed buff counts" })
-        L:Toggle("Weapon buffs  (W)", db, "weapon", { tip = "Oil, sharpening stone or poison on your weapons" })
-        L:Toggle("Other buffs and items  (O)", db, "other", { tip = "Lines of type 'Other buff' and 'Other item' - R.O.I.D.S., Juju Might, Mana Ruby, Thistle Tea..." })
-        L:Toggle("Healthstone  (H)", db, "healthstone", { tip = "Only when a warlock is in the group" })
-        L:Toggle("Missing raid buffs", db, "raidBuffs", { tip = "Intellect, Stamina, Mark of the Wild, Battle Shout - when someone in the group can cast it" })
-        L:Toggle("Durability", db, "durability")
-        L:Slider("Low durability below", db, "minDurability", 5, 90, 5, { dep = function() return db.durability end,
-            fmt = function(v) return v .. "%" end })
-        L:Slider("Buff counts as expiring under", db, "minMinutes", 0, 30, 1, { fmt = function(v) return v .. " min" end })
-
         L:Header("When to check")
+        L:Desc("Checks cover every line of your list, plus a healthstone when a warlock is in the group, missing raid buffs someone in the group can cast (Intellect, Stamina, Mark of the Wild, Battle Shout) and durability.")
         L:Toggle("On ready check", db, "onReadyCheck")
         L:Toggle("When entering a raid", db, "onRaidZone")
         L:Toggle("In a raid, out of combat", db, "raidTimer", { onChange = function() M.RaidTimer() end })
         L:Slider("Check every", db, "raidInterval", 30, 300, 30, { dep = function() return db.raidTimer end, indent = 12,
             onChange = function() M.RaidTimer() end,
             fmt = function(v) return v < 60 and (v .. " s") or (v % 60 == 0 and (v / 60 .. " min") or ("%d min %d s"):format(v / 60, v % 60)) end })
-        L:Buttons({
-            { "Check now", function() FF.Run("cons") end },
-            { "Raid check", function() M.RaidCheck() end, "Ask everyone to report and list who is missing what" },
-        })
+        L:Slider("Buff counts as expiring under", db, "minMinutes", 0, 30, 1, { fmt = function(v) return v .. " min" end })
+        L:Slider("Low durability below", db, "minDurability", 5, 90, 5, { fmt = function(v) return v .. "%" end })
+        L:Buttons({ { "Check now", function() FF.Run("cons") end } })
 
         L:Header("Alerts")
         L:Toggle("Raid warning text", db, "raidWarning")
@@ -1645,7 +1658,8 @@ FF.Init("Consumes", function()
         L:Slider("Icon spacing", db, "barSpacing", 0, 12, 1, { dep = onBar, onChange = redraw, fmt = function(v) return v .. " px" end })
         L:Slider("Icon border", db, "barBorder", 0, 3, 1, { dep = onBar, onChange = redraw, fmt = function(v) return v .. " px" end })
         L:Toggle("Show type above each icon", db, "barLabel", { dep = onBar, onChange = redraw })
-        L:Toggle("Show tooltips", db, "barTips", { dep = onBar })
+        L:Toggle("Show tooltips on the bar", db, "barTips", { dep = onBar,
+            tip = "Hovering a bar button shows the item and how many you carry" })
     end)
 
     FF.Command("cons", function(rest)
