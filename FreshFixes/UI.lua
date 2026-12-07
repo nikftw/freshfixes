@@ -59,6 +59,9 @@ function FF.RestorePosition(f, id, ...)
     else
         f:SetPoint(...)
     end
+    if FF.RegisterMover then
+        FF.RegisterMover(f, id, ...) -- /ff move (Movers.lua)
+    end
 end
 
 local function rowEnter(row)

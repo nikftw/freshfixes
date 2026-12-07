@@ -306,6 +306,12 @@ FF.Init("Profiles", function()
             end, "Every setting in this profile back to default (reloads)" },
         })
 
+        L:Header("Frame positions")
+        L:Buttons({
+            { "Move frames", function() FF.Run("move") end,
+                "Drag, snap and nudge every Fresh Fixes frame at once (/ff move). Esc or Done to finish." },
+        })
+
         -- the other sections of this page
         for _, key in ipairs({ "Gear", "Guild" }) do
             local m = FF.modules[key]
