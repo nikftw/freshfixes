@@ -11,12 +11,27 @@ local M = FF.Module("Cooldowns")
 --  2. oRA3's cooldown sharing (prefix "oRA", plain text, receive only):
 --       "CooldownUpdate <spellID> <seconds left>"   (0 = ready)
 --       "Reincarnation <seconds left>"
---  3. Casts seen on raid/party members with no add-on (UNIT_SPELLCAST_SUCCEEDED,
+--  3. MRT / Method Raid Tools (prefix "EXRTADD", receive only):
+--       "rcd\tSQ\t<spellID>:<seconds left>;<spellID>:<seconds left>..."
+--     (ExCD2.lua SPELL_UPDATE_COOLDOWN / core.lua SendExMsg). MRT only sends
+--     this on retail clients and only for a few shaman spells; its Classic
+--     cooldown module sends nothing, so on Forever it rarely shows anything.
+--  4. Casts seen on raid/party members with no add-on (UNIT_SPELLCAST_SUCCEEDED,
 --     only while the client isn't hiding spell IDs as secret values; the
 --     cooldown is the spell's base cooldown).
+-- Utility totems (TOTEM_STATE) have no cooldown: their "ready" time is when
+-- the totem runs out, so the displays show down / not down with time left.
+-- Own totems come from GetTotemInfo + PLAYER_TOTEM_UPDATE; other shamans'
+-- from their "D" reports or seen casts (a cast of another totem of the same
+-- element ends it). A totem killed early is only seen for Fresh Fixes users.
+-- Forever limits: during boss encounters addon messages are blocked
+-- (C_ChatInfo.InChatMessagingLockdown), so nobody's reports arrive until the
+-- fight ends; our "U" reports are skipped then (they'd arrive stale) and the
+-- after-combat "H" sends fresh times. Local casts/totems still update at once.
 -- Not supported: LibOpenRaid (Details!/OmniCD) doesn't load below interface
--- 100000, so it never runs on Forever; NovaRaidCompanion and MRT send
--- AceSerializer/LibDeflate blobs and don't ship Forever builds.
+-- 100000, so it never runs on Forever; NovaRaidCompanion sends
+-- AceSerializer/LibDeflate blobs. Merfin's raid cooldowns (a paid WeakAura
+-- pack) have no public source to read a message format from.
 FF.Init("Cooldowns", function()
     local readable = FF.readable
     local db = FF.DB("cooldowns", {
@@ -24,7 +39,7 @@ FF.Init("Cooldowns", function()
         width = 200, perColumn = 12, columns = 3, locked = true, showSpellName = false, showTitle = true,
         sortBy = "spellReady", readyFirst = false, reverse = false,
         clickCall = true, barFills = false, showLastOn = true, barRight = true, nicknames = true,
-        reqHighlight = false, reqAlert = false,
+        reqHighlight = true, reqAlert = true,
         reqSound = "RAID_WARNING", reqDuration = 8, reqIconSize = 48, reqGlow = "solid",
         -- the optional icon-button display
         btnShow = false, btnLocked = true, btnSize = 36, btnPerRow = 6, btnGrow = "RIGHT",
@@ -52,7 +67,38 @@ FF.Init("Cooldowns", function()
         { "Fear Ward", 180, 6346 }, { "Shield Wall", 900, 871 }, { "Last Stand", 180, 12975 }, { "Retaliation", 900, 20230 },
         { "Recklessness", 1800, 1719 }, { "Challenging Shout", 600, 1161 }, { "Challenging Roar", 600, 5209 },
         { "Divine Shield", 300, 642 }, { "Ice Block", 300, 11958 }, { "Evocation", 480, 12051 },
+        -- Totems (wowhead.com/forever): Mana Tide 16190/17354/17359 (13 s, 5 min
+        -- cd, above); Grounding 8177 (45 s, 15 s cd). No cooldown, 5 min totems
+        -- (the number here is how long they last): Tremor 8143, Poison
+        -- Cleansing 8166, Disease Cleansing 8170, Nature Resistance 10595/10600/10601.
+        { "Grounding Totem", 15, 8177 }, { "Tremor Totem", 300, 8143 }, { "Poison Cleansing Totem", 300, 8166 },
+        { "Disease Cleansing Totem", 300, 8170 }, { "Nature Resistance Totem", 300, 10595 },
     }
+    -- totems shown as down / not down instead of a cooldown
+    local TOTEM_STATE = { ["Tremor Totem"] = true, ["Poison Cleansing Totem"] = true,
+        ["Disease Cleansing Totem"] = true, ["Nature Resistance Totem"] = true }
+    -- every shaman totem's element: one totem per element, a new one replaces the old
+    local ELEMENT = {}
+    for el, list in pairs({
+        earth = { "Tremor Totem", "Earthbind Totem", "Stoneclaw Totem", "Stoneskin Totem", "Strength of Earth Totem" },
+        water = { "Poison Cleansing Totem", "Disease Cleansing Totem", "Mana Tide Totem", "Healing Stream Totem",
+            "Mana Spring Totem", "Fire Resistance Totem" },
+        air = { "Nature Resistance Totem", "Grounding Totem", "Windfury Totem", "Grace of Air Totem", "Windwall Totem",
+            "Tranquil Air Totem", "Sentry Totem" },
+    }) do
+        for _, n in ipairs(list) do
+            ELEMENT[n] = el
+        end
+    end
+    -- new spells start hidden on the bars (once; ticking them back on sticks)
+    if not db.totemSeed then
+        for _, n in ipairs({ "Grounding Totem", "Poison Cleansing Totem", "Disease Cleansing Totem", "Nature Resistance Totem" }) do
+            if db.off[n] == nil then
+                db.off[n] = true
+            end
+        end
+        db.totemSeed = true
+    end
     db.extraIds = db.extraIds or {} -- [spell name] = spell ID for spells you added by ID
 
     local tracked, order, rank = {}, {}, {} -- [name] = cd, list, [name] = priority
@@ -96,11 +142,38 @@ FF.Init("Cooldowns", function()
         return C_Spell.GetSpellInfo(name) ~= nil
     end
 
-    -- Seconds left on one of my spells; in combat the times can be secret, so
-    -- fall back to what we last recorded (nil = don't know).
+    -- My utility totems that are down: [name] = seconds left, or nil while
+    -- the totem slots are secret
+    local function ownTotems()
+        local out, now = {}, GetTime()
+        for i = 1, GetNumTotemSlots and GetNumTotemSlots() or 4 do
+            local have, tname, start, dur, _, _, id = GetTotemInfo(i)
+            if not (readable(have) and readable(tname) and readable(start) and readable(dur) and readable(id)) then
+                return nil
+            end
+            if have and start and dur and dur > 0 then
+                local n = id and spellName(id)
+                if not (n and readable(n)) then
+                    n = type(tname) == "string" and (tname:gsub(" [IVX]+$", "")) -- "Nature Resistance Totem III"
+                end
+                if n and TOTEM_STATE[n] then
+                    out[n] = math.max(out[n] or 0, start + dur - now)
+                end
+            end
+        end
+        return out
+    end
+
+    -- Seconds left on one of my spells (utility totems: time until it runs
+    -- out); in combat the times can be secret, so fall back to what we last
+    -- recorded (nil = don't know).
     local function remaining(name)
         local start, duration, hidden = FF.SpellCooldown(name)
-        if hidden then
+        local totems = TOTEM_STATE[name] and ownTotems()
+        if totems then
+            return totems[name] or 0
+        end
+        if hidden or TOTEM_STATE[name] then
             local me = myKey and members[slot(myKey)]
             local ready = me and me.spells[name]
             return ready and math.max(0, ready - GetTime()) or nil
@@ -181,6 +254,34 @@ FF.Init("Cooldowns", function()
         end
     end
 
+    -- Boss fights block addon messages; a queued "U" would arrive with a stale
+    -- time, so it's skipped and the after-combat "H" carries the change.
+    local function lockedDown()
+        local f = C_ChatInfo.InChatMessagingLockdown
+        local v = f and f()
+        return not readable(v) or v == true
+    end
+    local function sendUse(name, rem, target)
+        if IsInGroup() and not lockedDown() then
+            sentReady[name] = GetTime() + rem
+            FF.Send("D", ("U%s:%d:%s"):format(name, rem, target or ""), "GROUP")
+        end
+    end
+
+    -- `name` is a totem a shaman (m) just put down: their utility totem of the
+    -- same element is gone
+    local function endElement(m, name, now)
+        local el = ELEMENT[name]
+        if not (el and m) then
+            return
+        end
+        for t in pairs(TOTEM_STATE) do
+            if t ~= name and ELEMENT[t] == el and m.spells[t] and m.spells[t] > now then
+                m.spells[t] = now
+            end
+        end
+    end
+
     -- Either display on, and in dungeons and raids only unless open world is on
     local function active()
         return (db.show or db.btnShow) and (db.openWorld or FF.InGroupContent())
@@ -217,31 +318,50 @@ FF.Init("Cooldowns", function()
     end)
 
     ---------------------------------------------------------------------------
-    -- oRA3 (BigWigsMods/oRA3, modules/Cooldowns): prefix "oRA", space-separated
+    -- Other add-ons, receive only (never sent in their formats):
+    --  oRA3 (BigWigsMods/oRA3, modules/Cooldowns): prefix "oRA", space-separated
+    --  MRT (ExCD2.lua): prefix "EXRTADD", tab-separated "rcd SQ id:sec;id:sec"
+    -- Their times are cooldowns, so utility totems (TOTEM_STATE) are ignored.
     ---------------------------------------------------------------------------
-    local ORA = "oRA"
+    local ORA, MRT = "oRA", "EXRTADD"
     C_ChatInfo.RegisterAddonMessagePrefix(ORA)
-    local ORA_CHANNELS = { RAID = true, PARTY = true, INSTANCE_CHAT = true }
-    local function onOra(_, prefix, msg, channel, sender)
-        if not readable(prefix) or prefix ~= ORA then
+    C_ChatInfo.RegisterAddonMessagePrefix(MRT)
+    local OTHER_CHANNELS = { RAID = true, PARTY = true, INSTANCE_CHAT = true }
+    local function cdFromId(spells, id, rem)
+        local name = id and spellName(id)
+        if name and readable(name) and tracked[name] and not TOTEM_STATE[name] and rem and rem >= 0 then
+            spells[name] = rem
+        end
+    end
+    local function onOtherAddon(_, prefix, msg, channel, sender)
+        if not readable(prefix) or (prefix ~= ORA and prefix ~= MRT) then
             return
         end
         if not (readable(msg) and readable(channel) and readable(sender)) or type(msg) ~= "string"
-            or #msg > 255 or not ORA_CHANNELS[channel] then
+            or #msg > 255 or not OTHER_CHANNELS[channel] then
             return
         end
         if not active() then
             return
         end
-        local op, a, b = strsplit(" ", msg)
-        local name, rem
-        if op == "CooldownUpdate" then
-            local id = tonumber(a)
-            name, rem = id and spellName(id), tonumber(b)
-        elseif op == "Reincarnation" then
-            name, rem = "Reincarnation", tonumber(a)
+        local spells = {}
+        if prefix == ORA then
+            local op, a, b = strsplit(" ", msg)
+            if op == "CooldownUpdate" then
+                cdFromId(spells, tonumber(a), tonumber(b))
+            elseif op == "Reincarnation" and tracked["Reincarnation"] and tonumber(a) and tonumber(a) >= 0 then
+                spells["Reincarnation"] = tonumber(a)
+            end
+        else
+            local sub, op, list = strsplit("\t", msg)
+            if sub ~= "rcd" or op ~= "SQ" or not list then
+                return
+            end
+            for id, sec in list:gmatch("(%d+):(%d+)") do
+                cdFromId(spells, tonumber(id), tonumber(sec))
+            end
         end
-        if not name or not readable(name) or not tracked[name] or not rem or rem < 0 then
+        if not next(spells) then
             return
         end
         local display, key = FF.Identity(sender)
@@ -253,10 +373,10 @@ FF.Init("Cooldowns", function()
         if not unit then
             return -- not in my group
         end
-        record(key, display, { [name] = rem }, nil, unit)
+        record(key, display, spells, nil, unit)
         M.Refresh()
     end
-    FF.On("CHAT_MSG_ADDON", onOra)
+    FF.On("CHAT_MSG_ADDON", onOtherAddon)
 
     local casts = CreateFrame("Frame")
     local others = CreateFrame("Frame") -- group members' casts (players without an add-on)
@@ -269,6 +389,7 @@ FF.Init("Cooldowns", function()
             casts:RegisterUnitEvent("UNIT_SPELLCAST_SUCCEEDED", "player")
             casts:RegisterUnitEvent("UNIT_SPELLCAST_SENT", "player")
             casts:RegisterEvent("PLAYER_REGEN_ENABLED")
+            casts:RegisterEvent("PLAYER_TOTEM_UPDATE")
             others:RegisterEvent("UNIT_SPELLCAST_SUCCEEDED")
         end
     end
@@ -292,20 +413,20 @@ FF.Init("Cooldowns", function()
             name = n and readable(n) and n or false
             castNames[spellID] = name
         end
-        if not name or not tracked[name] or UnitIsUnit(unit, "player") then
+        if not name or not (tracked[name] or ELEMENT[name]) or UnitIsUnit(unit, "player") then
             return
         end
         local display, key = FF.UnitIdentity(unit)
         if not key then
             return
         end
+        local m, now = members[slot(key)], GetTime()
+        endElement(m, name, now)
         -- an add-on's report (sent the moment they cast) is more exact than
-        -- the base cooldown: keep it
-        local m = members[slot(key)]
-        if m and m.spells[name] and m.spells[name] > GetTime() + 1 then
-            return
+        -- the base cooldown: keep it (a totem put down again starts over)
+        if tracked[name] and (TOTEM_STATE[name] or not (m and m.spells[name] and m.spells[name] > now + 1)) then
+            record(key, display, { [name] = tracked[name] }, nil, unit)
         end
-        record(key, display, { [name] = tracked[name] }, nil, unit)
         M.Refresh()
     end)
     M.ListenCasts = listenCasts
@@ -331,8 +452,57 @@ FF.Init("Cooldowns", function()
         end
         M.Refresh()
     end)
+    -- My utility totems changed (put down, replaced, run out or destroyed):
+    -- record them and tell the group about each one that moved
+    local function totemUpdate()
+        local t = ownTotems()
+        myKey = myKey or FF.UnitKey("player")
+        if not t or not myKey then
+            return -- secret right now: after combat announceHave catches up
+        end
+        local me, now, spells = members[slot(myKey)], GetTime(), {}
+        for name in pairs(TOTEM_STATE) do
+            if tracked[name] and known(name) then
+                local left = math.floor((t[name] or 0) + 0.5)
+                spells[name] = left
+                local was = me and me.spells[name]
+                if not was or math.abs(math.max(was, now) - (now + left)) > 2 then
+                    sendUse(name, left)
+                end
+            end
+        end
+        if next(spells) then
+            record(myKey, FF.UnitIdentity("player"), spells, nil, "player")
+            M.Refresh()
+        end
+    end
+
+    -- I cast a totem: read the slots, or if they're secret assume the full
+    -- duration and that it replaced my totem of the same element
+    local function ownTotemCast(name)
+        C_Timer.After(0.3, function()
+            if ownTotems() then
+                totemUpdate()
+                return
+            end
+            myKey = myKey or FF.UnitKey("player")
+            if not myKey then
+                return
+            end
+            endElement(members[slot(myKey)], name, GetTime())
+            if TOTEM_STATE[name] and tracked[name] then
+                record(myKey, FF.UnitIdentity("player"), { [name] = tracked[name] }, nil, "player")
+                sendUse(name, tracked[name])
+            end
+            M.Refresh()
+        end)
+    end
+
     casts:SetScript("OnEvent", function(_, event, _, a2, a3, a4)
-        if event == "PLAYER_REGEN_ENABLED" then
+        if event == "PLAYER_TOTEM_UPDATE" then
+            totemUpdate()
+            return
+        elseif event == "PLAYER_REGEN_ENABLED" then
             -- casts during a restricted fight never reached us: tell the group
             -- whatever changed now that our cooldowns are readable again
             C_Timer.After(1 + math.random() * 2, function()
@@ -355,7 +525,13 @@ FF.Init("Cooldowns", function()
             return
         end
         local name = spellName(spellID)
-        if not name or not readable(name) or not tracked[name] then
+        if not name or not readable(name) then
+            return
+        end
+        if ELEMENT[name] then
+            ownTotemCast(name)
+        end
+        if not tracked[name] or TOTEM_STATE[name] then
             return
         end
         C_Timer.After(0.2, function()
@@ -369,10 +545,7 @@ FF.Init("Cooldowns", function()
             sentTo[name] = nil
             target = target and target:match("^[^%-]+") -- drop the realm
             record(myKey, FF.UnitIdentity("player"), { [name] = rem }, { [name] = target }, "player")
-            sentReady[name] = GetTime() + rem
-            if IsInGroup() then
-                FF.Send("D", ("U%s:%d:%s"):format(name, rem, target or ""), "GROUP")
-            end
+            sendUse(name, rem, target)
             M.Refresh()
         end)
     end)
@@ -424,7 +597,10 @@ FF.Init("Cooldowns", function()
     local TEST_GROUP = {
         { "Oakhorn", "DRUID", { "Rebirth", "Innervate", "Tranquility", "Challenging Roar" } },
         { "Leafsong", "DRUID", { "Rebirth", "Innervate", "Tranquility" } },
-        { "Stormcall", "SHAMAN", { "Reincarnation", "Mana Tide Totem" } },
+        { "Stormcall", "SHAMAN", { "Reincarnation", "Mana Tide Totem", "Tremor Totem", "Poison Cleansing Totem",
+            "Grounding Totem" } },
+        { "Tidecaller", "SHAMAN", { "Reincarnation", "Mana Tide Totem", "Tremor Totem", "Disease Cleansing Totem",
+            "Nature Resistance Totem" } },
         { "Lightwell", "PRIEST", { "Power Infusion", "Fear Ward", "Contingency Plan", "Divine Grace" } },
         { "Brightvow", "PALADIN", { "Divine Intervention", "Lay on Hands", "Blessing of Protection", "Divine Shield" } },
         { "Felspark", "WARLOCK", { "Soulstone Resurrection" } },
@@ -539,7 +715,7 @@ FF.Init("Cooldowns", function()
         if button ~= "LeftButton" or not d.spell or not d.who then
             return
         end
-        local status = d.left > 0 and (" (ready in " .. FF.Clock(d.left) .. ")") or ""
+        local status = d.left > 0 and not TOTEM_STATE[d.spell] and (" (ready in " .. FF.Clock(d.left) .. ")") or ""
         if d.test then
             -- made-up entry: say what would happen, never send anything
             FF.print(("Test mode - would %s: %s please%s"):format(IsShiftKeyDown() and "ask the group" or ("whisper " .. d.who),
@@ -641,14 +817,23 @@ FF.Init("Cooldowns", function()
             if on and db.nicknames and nicks and nicks.loaded and nicks.Get then
                 on = nicks.Get(on) or on
             end
+            local totem = TOTEM_STATE[e.spell]
+            local right
+            if totem then -- utility totem: down (time left) / not down
+                right = e.left > 0 and (FF.Hex(FF.C.good) .. "Down " .. FF.Clock(e.left) .. "|r")
+                    or (FF.Hex(FF.C.muted) .. "Not down|r")
+            else
+                right = e.left > 0 and FF.Clock(e.left) or (FF.Hex(FF.C.good) .. "Ready|r")
+            end
             rows[#rows + 1] = {
                 icon = spellIcon(e.spell),
                 text = (db.showSpellName and (e.spell .. "  ") or "") .. FF.ClassColor(e.m.class, db.nicknames and FF.NickOr(e.m.key, e.m.name) or e.m.name)
                     .. (on and (FF.Hex(FF.C.muted) .. " > " .. on .. "|r") or ""),
-                right = e.left > 0 and FF.Clock(e.left) or (FF.Hex(FF.C.good) .. "Ready|r"),
+                right = right,
                 -- default: the red drains away as the cooldown comes back
+                -- (totems: green, the time the totem has left)
                 bar = e.left > 0 and (db.barFills and (1 - frac) or frac) or nil,
-                barColor = { 0.8, 0.3, 0.2 },
+                barColor = totem and { 0.2, 0.6, 0.3 } or { 0.8, 0.3, 0.2 },
                 spell = e.spell, who = e.m.name, left = e.left, test = e.m.test,
                 onClick = db.clickCall and callCooldown or nil,
             }
@@ -713,9 +898,15 @@ FF.Init("Cooldowns", function()
             return
         end
         local lines = {}
+        local totem = TOTEM_STATE[d.spell]
         for _, h in ipairs(d.list) do
-            lines[#lines + 1] = { text = FF.ClassColor(h.m.class, shownName(h.m)) .. "  "
-                .. (h.left > 0 and (FF.Hex(FF.C.muted) .. FF.Clock(h.left) .. "|r") or (FF.Hex(FF.C.good) .. "Ready|r")) }
+            local state
+            if totem then
+                state = h.left > 0 and (FF.Hex(FF.C.good) .. "Down " .. FF.Clock(h.left) .. "|r") or (FF.Hex(FF.C.muted) .. "Not down|r")
+            else
+                state = h.left > 0 and (FF.Hex(FF.C.muted) .. FF.Clock(h.left) .. "|r") or (FF.Hex(FF.C.good) .. "Ready|r")
+            end
+            lines[#lines + 1] = { text = FF.ClassColor(h.m.class, shownName(h.m)) .. "  " .. state }
         end
         if #lines == 0 then
             lines[1] = { text = FF.Hex(FF.C.muted) .. "Nobody in the group has it|r" }
@@ -863,16 +1054,43 @@ FF.Init("Cooldowns", function()
                 b.fontSize = size
             end
             b.label:SetWidth(size + BTN_GAP)
-            local list, ready = s.list, 0
+            local list, ready, down, best = s.list, 0, 0, nil
             for _, h in ipairs(list) do
                 if h.left <= 0 then
                     ready = ready + 1
                 else
                     btnTicking = true
+                    down = down + 1
+                    if not best or h.left > best.left then
+                        best = h
+                    end
                 end
             end
             local first = list[1]
-            if first and ready == 0 then
+            local totem = TOTEM_STATE[s.spell]
+            b.cd:SetReverse(totem and true or false)
+            if totem then
+                -- utility totem: lit with the longest time left while any
+                -- shaman has it down (count = how many), dim while nobody does
+                if best then
+                    local total = best.m.total and best.m.total[s.spell] or tracked[s.spell]
+                    local start = best.m.spells[s.spell] - total
+                    if b.cdStart ~= start or b.cdDur ~= total then
+                        b.cd:SetCooldown(start, total)
+                        b.cdStart, b.cdDur = start, total
+                    end
+                    b.timer:SetText(FF.Clock(best.left))
+                elseif b.cdStart then
+                    b.cd:Clear()
+                    b.cdStart, b.cdDur = nil, nil
+                    b.timer:SetText("")
+                else
+                    b.timer:SetText("")
+                end
+                b.icon:SetDesaturated(not best)
+                b.icon:SetAlpha(best and 1 or (first and 0.6 or 0.35))
+                b.count:SetText(down > 1 and tostring(down) or "")
+            elseif first and ready == 0 then
                 -- nobody has it: dim, swipe and clock to whoever gets it back first
                 local total = first.m.total and first.m.total[s.spell] or tracked[s.spell]
                 local start = first.m.spells[s.spell] - total
@@ -894,7 +1112,10 @@ FF.Init("Cooldowns", function()
                 b.timer:SetText("")
                 b.count:SetText(ready > 0 and tostring(ready) or "")
             end
-            if db.btnNames and first then
+            if db.btnNames and totem then
+                b.label:SetText(best and FF.ClassColor(best.m.class, shownName(best.m))
+                    or (FF.Hex(FF.C.muted) .. "Not down|r"))
+            elseif db.btnNames and first then
                 b.label:SetText(ready > 0 and FF.ClassColor(first.m.class, shownName(first.m))
                     or (FF.Hex(FF.C.muted) .. shownName(first.m) .. "|r"))
             else
@@ -1275,6 +1496,9 @@ FF.Init("Cooldowns", function()
     FF.On("FF_READY", applyRequest)
 
     FF.Settings("Cooldowns", function(L)
+        local function spellLabel(spell)
+            return ("%s  (%s%s)"):format(spell, TOTEM_STATE[spell] and "totem, lasts " or "", FF.Clock(tracked[spell]))
+        end
         local TEST_TIP = ("Fills the bars and buttons with made-up cooldowns for %d seconds so you can place them. Nothing is sent. Press again to clear."):format(TEST_SECONDS)
         L:Header("Window")
         L:Toggle("Show the raid cooldown window", db, "show", { onChange = M.Wake, tip = "The list of bars" })
@@ -1333,7 +1557,7 @@ FF.Init("Cooldowns", function()
             tip = "Click a button: whisper the first player with it ready. Shift-click: ask for it in raid/party chat." })
         L:Desc("Spells with a button (separate from the bars' list below):")
         for _, spell in ipairs(order) do
-            L:Toggle(("%s  (%s)"):format(spell, FF.Clock(tracked[spell])), db.btnSpells, spell, { dep = bon, onChange = M.Refresh, indent = 12 })
+            L:Toggle(spellLabel(spell), db.btnSpells, spell, { dep = bon, onChange = M.Refresh, indent = 12 })
         end
 
         L:Header("Requests")
@@ -1354,9 +1578,9 @@ FF.Init("Cooldowns", function()
             tip = "How long the highlight and warning popup stay up" })
 
         L:Header("Tracked spells")
-        L:Desc("Fresh Fixes and oRA3 users report their own cooldowns; anyone else shows up once you see them cast (when the game doesn't hide it; base cooldown). Turn off spells you don't care about.")
+        L:Desc("Fresh Fixes, oRA3 and MRT users report their own cooldowns; anyone else shows up once you see them cast (when the game doesn't hide it; base cooldown). Utility totems show whether each shaman has one down and how long it has left. Turn off spells you don't care about.")
         for _, spell in ipairs(order) do
-            L:Toggle(("%s  (%s)"):format(spell, FF.Clock(tracked[spell])), db.off, spell, { invert = true, onChange = M.Refresh, indent = 12 })
+            L:Toggle(spellLabel(spell), db.off, spell, { invert = true, onChange = M.Refresh, indent = 12 })
         end
 
         -- spells you added: one row each with an x to remove it
