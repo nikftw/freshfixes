@@ -42,9 +42,15 @@ local function pump()
     while head <= tail and tokens >= 1 do
         local m = queue[head]
         local result = send(PREFIX, m[1], m[2], m[3])
-        if Result and result == Result.AddonMessageThrottle then
-            tokens = 0
-            break
+        -- keep the message: retry once the throttle refills / the lockdown ends
+        if Result and result ~= nil then
+            if result == Result.AddonMessageThrottle or result == Result.ChannelThrottle then
+                tokens = 0
+                break
+            elseif result == Result.AddOnMessageLockdown then
+                hold(true)
+                return
+            end
         end
         queue[head] = nil
         head = head + 1

@@ -51,26 +51,93 @@ local function rosterChanged()
     dirty = true
 end
 
+-- secret values (chat lockdown) are left out instead of stored
+local function val(v)
+    if readable(v) then
+        return v
+    end
+end
+
+-- Forever's Guild window reads members from C_Club; the legacy
+-- GetGuildRosterInfo is only a fallback. Both give nothing during chat
+-- lockdown (encounters): nil then, and the last good roster is kept.
+local function clubMembers()
+    if not (C_Club and C_Club.GetGuildClubId and C_Club.GetClubMembers and C_Club.GetMemberInfo) then
+        return
+    end
+    local club = C_Club.GetGuildClubId()
+    if not club or not readable(club) then
+        return
+    end
+    local ids = C_Club.GetClubMembers(club)
+    if type(ids) ~= "table" or not readable(ids) or #ids == 0 then
+        return
+    end
+    local P = Enum.ClubMemberPresence
+    local list = {}
+    for i, id in ipairs(ids) do
+        local m = readable(id) and C_Club.GetMemberInfo(club, id)
+        if type(m) == "table" and readable(m.name) and type(m.name) == "string" and m.name ~= "" then
+            local order, classID, presence = val(m.guildRankOrder), val(m.classID), val(m.presence)
+            local class = classID and GetClassInfo and select(2, GetClassInfo(classID))
+            list[#list + 1] = {
+                index = i, name = m.name, rank = val(m.guildRank),
+                rankIndex = type(order) == "number" and order - 1 or nil, -- 0 = guild master, as GetGuildRosterInfo
+                level = val(m.level), zone = val(m.zone), note = val(m.memberNote), officerNote = val(m.officerNote),
+                online = P and presence ~= nil and presence ~= P.Offline and presence ~= P.OnlineMobile
+                    and presence ~= P.Unknown or false,
+                class = class, guid = val(m.guid),
+            }
+        end
+    end
+    return #list > 0 and list or nil
+end
+
+local function legacyMembers()
+    if not (GetNumGuildMembers and GetGuildRosterInfo) then
+        return
+    end
+    local n = GetNumGuildMembers()
+    if not readable(n) or not n or n == 0 then
+        return
+    end
+    local list = {}
+    for i = 1, n do
+        local name, rank, rankIndex, level, _, zone, note, officerNote, online, _, class, _, _, mobile, _, _, guid =
+            GetGuildRosterInfo(i)
+        if readable(name) and name then
+            list[#list + 1] = {
+                index = i, name = name, rank = val(rank), rankIndex = val(rankIndex), level = val(level),
+                zone = val(zone), note = val(note), officerNote = val(officerNote),
+                online = val(online) and not val(mobile) or false, class = val(class), guid = val(guid),
+            }
+        end
+    end
+    return #list > 0 and list or nil
+end
+
 local function rebuild()
     if not watching then
         watching = true
         FF.On("GUILD_ROSTER_UPDATE", rosterChanged)
         FF.On("PLAYER_GUILD_UPDATE", rosterChanged)
     end
-    roster, byFirst = {}, {}
     dirty = false
     if not IsInGuild() then
+        roster, byFirst = {}, {}
         return
     end
-    local n = GetNumGuildMembers()
-    if not readable(n) or not n then
-        dirty = true
+    local ok, list = pcall(clubMembers)
+    if not (ok and list) then
+        ok, list = pcall(legacyMembers)
+    end
+    if not (ok and list) then
+        dirty = true -- not loaded yet or hidden: keep what we had, try again next time
         return
     end
-    for i = 1, n do
-        local name, rank, rankIndex, level, _, zone, note, officerNote, online, _, class, _, _, mobile, _, _, guid =
-            GetGuildRosterInfo(i)
-        local display, key = FF.Identity(name)
+    roster, byFirst = {}, {}
+    for _, m in ipairs(list) do
+        local display, key = FF.Identity(m.name)
         if key then
             local first = key:match("^(%a+)") and display:match("^(%S+)")
             local realm = key:match("%-(.+)$")
@@ -78,11 +145,8 @@ local function rebuild()
                 local short = first:lower() .. "-" .. realm
                 byFirst[short] = byFirst[short] == nil and key or false
             end
-            roster[key] = {
-                index = i, name = display, rank = rank, rankIndex = rankIndex, level = level,
-                zone = zone, note = note or "", officerNote = officerNote or "",
-                online = online and not mobile, class = class, guid = guid,
-            }
+            m.name, m.note, m.officerNote = display, m.note or "", m.officerNote or ""
+            roster[key] = m
         end
     end
 end
