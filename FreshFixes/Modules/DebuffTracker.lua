@@ -142,7 +142,7 @@ FF.Init("DebuffTracker", function()
     end
 
     local ZOOM = 0.1 -- 20% zoom → crop 10% each side
-    local GAP = 2
+    local GAP = 0 -- icons touch, like the client's aura container (elementSpacing 0)
     local win, icons, ticker
     local container -- the client's aura container; nil → read auras ourselves (out of combat only)
     local auraSlots = {} -- [auraSlotKey] = slot frame, or false where the client refused one
