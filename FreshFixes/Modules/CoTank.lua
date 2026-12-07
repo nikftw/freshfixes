@@ -47,6 +47,7 @@ FF.Init("CoTank", function()
         showPct = true, colorBy = "class", debuffCount = 4, debuffSize = 16,
         showPower = true, powerHeight = 4,
         bgAlpha = 70, hideDebuffs = "", debuffPos = "overlay", border = 0, nicknames = true, debuffFilter = "HARMFUL",
+        pick = "",
     })
     local MAX_AURAS = 8
     local btn, unit, pending, unlocked
@@ -60,19 +61,43 @@ FF.Init("CoTank", function()
         return set
     end
 
-    local function isTank(u)
-        return UnitGroupRolesAssigned(u) == "TANK" or GetPartyAssignment("MAINTANK", u) or false
+    -- true only for a readable true (a hidden value can't be tested)
+    local function yes(v)
+        return readable(v) and v and true or false
     end
 
+    local function roleTank(u)
+        local role = UnitGroupRolesAssigned(u)
+        return readable(role) and role == "TANK"
+    end
+
+    local function isTank(u)
+        return roleTank(u) or yes(GetPartyAssignment("MAINTANK", u))
+    end
+
+    -- Pinned name first, then the raid's Main Tank, then anyone with the Tank role
     local function findCoTank()
         if not IsInGroup() then
             return
         end
-        for _, u in ipairs(FF.GroupUnits()) do
-            if not UnitIsUnit(u, "player") and isTank(u) then
+        if db.pick and db.pick ~= "" then
+            local u = FF.UnitByKey(db.pick)
+            if u and not yes(UnitIsUnit(u, "player")) then
                 return u
             end
         end
+        local byRole
+        for _, u in ipairs(FF.GroupUnits()) do
+            if not yes(UnitIsUnit(u, "player")) then
+                if yes(GetPartyAssignment("MAINTANK", u)) then
+                    return u
+                end
+                if not byRole and roleTank(u) then
+                    byRole = u
+                end
+            end
+        end
+        return byRole
     end
 
     -- Health colour: class, a single colour, or by HP value (red -> yellow -> green)
@@ -105,6 +130,9 @@ FF.Init("CoTank", function()
 
     local function fixedColour()
         local class = unit and select(2, UnitClass(unit))
+        if not readable(class) then
+            class = nil -- hidden: can't look it up
+        end
         local c = db.colorBy == "class" and class and RAID_CLASS_COLORS[class]
             or db.healthColor or { r = GREEN[1], g = GREEN[2], b = GREEN[3] }
         return c.r, c.g, c.b
@@ -132,7 +160,8 @@ FF.Init("CoTank", function()
         local c = colourCurve()
         if c and UnitHealthPercent then
             local ok, col = pcall(UnitHealthPercent, unit, true, c)
-            if ok and col and pcall(function() btn.health:SetStatusBarColor(col:GetRGB()) end) then
+            -- col may be hidden: never test it, a nil one just fails inside pcall
+            if ok and pcall(function() btn.health:SetStatusBarColor(col:GetRGB()) end) then
                 btn.health.bg:SetColorTexture(0.06, 0.06, 0.07, 0.9)
                 return
             end
@@ -231,7 +260,11 @@ FF.Init("CoTank", function()
         btn:RegisterForClicks("AnyUp")
         btn:SetMovable(true)
         btn:SetClampedToScreen(true)
-        btn:SetScript("OnDragStart", btn.StartMoving)
+        btn:SetScript("OnDragStart", function(self)
+            if not InCombatLockdown() then -- secure frame: can't move in combat
+                self:StartMoving()
+            end
+        end)
         btn:SetScript("OnDragStop", function(self)
             self:StopMovingOrSizing()
             FF.SavePosition(self, "CoTank")
@@ -405,7 +438,7 @@ FF.Init("CoTank", function()
             t.icon:SetAlpha(0)
             return
         end
-        if db.targetName and not pcall(t.name.SetText, t.name, UnitName(tu)) then
+        if db.targetName and not pcall(t.name.SetText, t.name, (UnitName(tu))) then
             t.name:SetText("")
         end
         if db.targetHP then
@@ -416,10 +449,10 @@ FF.Init("CoTank", function()
             local shown = false
             if type(idx) == "nil" then -- type() is safe on hidden values
                 shown = false
-            elseif not readable(idx) then
-                -- hidden: the game picks the cell of the 4x4 icon sheet for us
-                shown = t.icon.SetSpriteSheetCell ~= nil and pcall(t.icon.SetSpriteSheetCell, t.icon, idx, 4, 4, 64, 64)
-            elseif type(idx) == "number" and idx >= 1 and idx <= 8 then
+            elseif t.icon.SetSpriteSheetCell then
+                -- same call as Blizzard's target frame; takes hidden values too
+                shown = pcall(t.icon.SetSpriteSheetCell, t.icon, idx, 4, 4)
+            elseif readable(idx) and type(idx) == "number" and idx >= 1 and idx <= 8 then
                 local c, r = (idx - 1) % 4, math.floor((idx - 1) / 4)
                 t.icon:SetTexCoord(c / 4, (c + 1) / 4, r / 4, (r + 1) / 4)
                 shown = true
@@ -439,10 +472,12 @@ FF.Init("CoTank", function()
             btn.auras[i].count:SetText("")
         end
         if btn.container then
-            local show = unit ~= nil and db.debuffs
-            btn.container:SetShown(show)
-            if show then
-                pcall(btn.container.SetUnit, btn.container, unit) -- refresh after being hidden
+            local c = btn.container
+            if not (unit and db.debuffs) then
+                c:Hide()
+            elseif not c:IsShown() then
+                c:Show()
+                pcall(c.UpdateAllAuras, c) -- catch up after being hidden (SetUnit is a no-op for the same unit)
             end
             return
         end
@@ -482,9 +517,28 @@ FF.Init("CoTank", function()
         M.UpdateAuras()
     end
 
+    local function setName(u)
+        local name = u and (UnitName(u))
+        if not readable(name) then
+            -- hidden: let the game draw it
+            if not pcall(btn.name.SetText, btn.name, name) then
+                btn.name:SetText("")
+            end
+            return
+        end
+        name = name or ""
+        btn.name:SetText(db.nicknames and u and FF.NickOr(FF.UnitKey(u), name) or name)
+    end
+
     local function assign()
         if InCombatLockdown() then
             pending = true
+            -- the roster can shuffle raid unit IDs mid-fight; the click target
+            -- can't change until combat ends, so show whoever it clicks now
+            if btn and unit then
+                setName(unit)
+                refresh()
+            end
             return
         end
         pending = false
@@ -505,20 +559,40 @@ FF.Init("CoTank", function()
         if u then
             btn.events:RegisterUnitEvent("UNIT_HEALTH", u)
             btn.events:RegisterUnitEvent("UNIT_MAXHEALTH", u)
+            btn.events:RegisterUnitEvent("UNIT_CONNECTION", u)
             if db.showPower then
                 btn.events:RegisterUnitEvent("UNIT_POWER_UPDATE", u)
                 btn.events:RegisterUnitEvent("UNIT_MAXPOWER", u)
                 btn.events:RegisterUnitEvent("UNIT_DISPLAYPOWER", u)
             end
-            btn.events:RegisterUnitEvent("UNIT_AURA", u)
+            if not btn.container then -- the game-rendered row updates itself
+                btn.events:RegisterUnitEvent("UNIT_AURA", u)
+            end
             btn.events:RegisterUnitEvent("UNIT_TARGET", u)
-            local name = UnitName(u) or ""
-            btn.name:SetText(db.nicknames and FF.NickOr(FF.UnitKey(u), name) or name)
-        else
-            btn.name:SetText("")
         end
+        setName(u)
         refresh()
-        btn:SetShown(show and true or false)
+        if u and show and not unlocked then
+            -- the game hides it (even in combat) if they leave the group
+            RegisterUnitWatch(btn)
+        else
+            UnregisterUnitWatch(btn)
+            btn:SetShown(show and true or false)
+        end
+    end
+
+    local function pickTarget()
+        if InCombatLockdown() then
+            FF.print("Not in combat")
+            return
+        end
+        if not (UnitIsPlayer("target") and (UnitInParty("target") or UnitInRaid("target")))
+            or UnitIsUnit("target", "player") then
+            FF.print("Target the other tank (in your group) first")
+            return
+        end
+        db.pick = FF.UnitKey("target") or ""
+        assign()
     end
 
     FF.On("GROUP_ROSTER_UPDATE", assign)
@@ -557,7 +631,9 @@ FF.Init("CoTank", function()
                 a:EnableMouse(true)
                 a:RegisterForDrag("LeftButton")
                 a:SetScript("OnDragStart", function()
-                    btn:StartMoving()
+                    if not InCombatLockdown() then
+                        btn:StartMoving()
+                    end
                 end)
                 a:SetScript("OnDragStop", function()
                     btn:StopMovingOrSizing()
@@ -573,6 +649,16 @@ FF.Init("CoTank", function()
         L:Header("When to show")
         L:Toggle("Only when I'm a tank", db, "onlyWhenTank", { onChange = assign })
         L:Buttons({ { "Unlock / lock frame", toggleLock } })
+
+        L:Header("Which tank")
+        L:Input("Pinned tank (name)", db, "pick", { width = 160, onChange = assign,
+            get = function() return FF.BareKey(db.pick) or "" end, -- stored as a character key
+            set = function(v) db.pick = FF.Key(v) or "" end,
+            tip = "Empty = automatic: the raid's Main Tank first, then anyone with the Tank role. Changes wait until combat ends." })
+        L:Buttons({
+            { "Use my target", function() pickTarget() L:Refresh() end, "Pin the player you have targeted" },
+            { "Automatic", function() db.pick = "" assign() L:Refresh() end, "Clear the pinned tank" },
+        })
 
         L:Header("Size")
         L:Slider("Width", db, "width", 100, 300, 5, { onChange = refresh })
@@ -610,5 +696,15 @@ FF.Init("CoTank", function()
 
     end)
 
-    FF.Command("cotank", toggleLock, "unlock/lock the co-tank frame")
+    FF.Command("cotank", function(arg)
+        arg = (arg or ""):lower()
+        if arg == "pick" then
+            pickTarget()
+        elseif arg == "auto" then
+            db.pick = ""
+            assign()
+        else
+            toggleLock()
+        end
+    end, "unlock/lock the co-tank frame; 'pick' pins your target, 'auto' clears it")
 end)
