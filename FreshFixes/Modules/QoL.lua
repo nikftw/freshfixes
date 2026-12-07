@@ -24,7 +24,7 @@ FF.Init("QoL", function()
         declineDuels = false, declineGuildInvites = false, acceptGroupInvites = false,
         acceptSummons = false, acceptResurrect = false, autoReleasePvP = false,
         hideErrors = true, autoQuests = true, skipGossip = true,
-        easyDelete = true, noScreenGlow = true, hideGryphons = false,
+        easyDelete = false, noScreenGlow = true, hideGryphons = false,
         repairSummary = false, sellSummary = false,
     })
 
