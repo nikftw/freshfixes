@@ -17,7 +17,7 @@ FF.Init("Consumes", function()
         minMinutes = 5, minDurability = 30,
         raidWarning = false, sound = false, soundKit = "RAID_WARNING",
         barSize = 36, barSeconds = 30, barLabel = false,
-        barSpacing = 0, barActive = "hide", barMode = "check", barBorder = 0,
+        barSpacing = 0, barActive = "hide", barMode = "check", barBorder = 0, barLocked = true,
     })
     db.specs = db.specs or {} -- [class] = spec key, or "auto" (talents)
     -- Your own lists, made when you edit a template in settings:
@@ -734,13 +734,29 @@ FF.Init("Consumes", function()
             bar:SetSize(10, 40)
             FF.RestorePosition(bar, "ConsumeBar", "CENTER", 0, 160)
             bar:SetMovable(true)
-            bar:EnableMouse(true)
-            bar:RegisterForDrag("LeftButton")
-            bar:SetScript("OnDragStart", bar.StartMoving)
-            bar:SetScript("OnDragStop", function(self)
-                self:StopMovingOrSizing()
-                FF.SavePosition(self, "ConsumeBar")
+            bar:SetClampedToScreen(true)
+            -- Unlocked: a handle over the buttons drags the bar (they can't be clicked then)
+            local mover = CreateFrame("Frame", nil, bar)
+            mover:SetPoint("TOPLEFT", 0, 0)
+            mover:SetPoint("BOTTOMRIGHT", 0, 0)
+            mover:SetFrameLevel(bar:GetFrameLevel() + 10)
+            mover:EnableMouse(true)
+            mover:RegisterForDrag("LeftButton")
+            mover:SetScript("OnDragStart", function()
+                bar:StartMoving()
             end)
+            mover:SetScript("OnDragStop", function()
+                bar:StopMovingOrSizing()
+                FF.SavePosition(bar, "ConsumeBar")
+            end)
+            local shade = mover:CreateTexture(nil, "BACKGROUND")
+            shade:SetAllPoints()
+            shade:SetColorTexture(FF.C.accent[1], FF.C.accent[2], FF.C.accent[3], 0.25)
+            local label = FF.Text(mover, "small")
+            label:SetPoint("BOTTOM", mover, "TOP", 0, 2)
+            label:SetText("Consumables bar - drag me")
+            mover:Hide()
+            bar.mover = mover
             bar.buttons = {}
         end
         local n = 0
@@ -830,12 +846,15 @@ FF.Init("Consumes", function()
             b.tex:SetPoint("BOTTOMRIGHT", -bw, bw)
             b.tex:SetTexCoord(0.08, 0.92, 0.08, 0.92)
         end
-        bar:SetSize(math.max(10, n * size + math.max(0, n - 1) * gap), size)
-        bar:SetShown(n > 0)
+        local unlocked = not db.barLocked
+        local shown = math.max(n, unlocked and 4 or 0) -- unlocked and empty: room to grab
+        bar:SetSize(math.max(10, shown * size + math.max(0, shown - 1) * gap), size)
+        bar.mover:SetShown(unlocked)
+        bar:SetShown(n > 0 or unlocked)
     end
 
     local function hideBar()
-        if bar and not InCombatLockdown() and not pv.on then
+        if bar and not InCombatLockdown() and not pv.on and db.barLocked then
             bar:Hide()
         end
     end
@@ -1038,6 +1057,25 @@ FF.Init("Consumes", function()
         end
     end
     M.Listen = listen
+
+    -- Settings button: unlock shows the bar (empty if need be) with a drag handle
+    function M.ToggleBarLock()
+        if InCombatLockdown() then
+            FF.print("Can't move the consumables bar in combat")
+            return
+        end
+        db.barLocked = not db.barLocked
+        if pv.on then
+            showBar(pv.states)
+        elseif not db.barLocked or db.barMode == "always" then
+            if not check(true) and not db.barLocked then
+                showBar({})
+            end
+        else
+            hideBar()
+        end
+        FF.print(db.barLocked and "Consumables bar locked" or "Consumables bar unlocked - drag it, then press the button again to lock")
+    end
 
     function M.RedrawBar()
         if pv.on then
@@ -1594,6 +1632,8 @@ FF.Init("Consumes", function()
         L:Header("Click-to-use bar")
         L:Toggle("Show the consumables bar", db, "bar", { tip = "Buttons for the consumables you carry", onChange = function() M.Listen() end })
         local onBar = function() return db.bar end
+        L:Buttons({ { "Unlock / lock bar", function() M.ToggleBarLock() end,
+            "Shows the bar so you can drag it where you want it. Its buttons can't be used while unlocked." } }, { dep = onBar })
         L:Select("Show the bar", db, "barMode", { { "check", "After a check" }, { "always", "Always (out of combat)" } },
             { dep = onBar, onChange = function() M.Listen() end })
         L:Slider("Hide after", db, "barSeconds", 5, 120, 5, { dep = function() return db.bar and db.barMode == "check" end,
