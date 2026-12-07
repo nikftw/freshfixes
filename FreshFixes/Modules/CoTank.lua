@@ -51,6 +51,7 @@ FF.Init("CoTank", function()
     })
     local MAX_AURAS = 8
     local btn, unit, pending, unlocked
+    local sample -- Preview's made-up co-tank; while set, real updates leave the frame alone
 
     -- "12345, 67890" -> { [12345] = true, ... }
     local function hiddenSet()
@@ -369,7 +370,7 @@ FF.Init("CoTank", function()
 
     -- Values may be hidden from addons; the status bar can still draw them
     function M.UpdatePower()
-        if not unit or not db.showPower then
+        if sample or not unit or not db.showPower then
             return
         end
         local ptype, token = UnitPowerType(unit)
@@ -402,6 +403,9 @@ FF.Init("CoTank", function()
     end
 
     function M.UpdateHealth()
+        if sample then
+            return
+        end
         if not unit then
             paint(fixedColour())
             return
@@ -427,6 +431,9 @@ FF.Init("CoTank", function()
     end
 
     function M.UpdateTarget()
+        if sample then
+            return
+        end
         local t = btn.tgt
         local tu = unit and (unit .. "target")
         -- in combat these can be hidden from addons: a hidden value must never
@@ -464,7 +471,7 @@ FF.Init("CoTank", function()
 
     -- One path for every refresh, so toggling debuffs always restores them
     function M.UpdateAuras()
-        if not btn then
+        if not btn or sample then
             return
         end
         for i = 1, MAX_AURAS do
@@ -511,6 +518,10 @@ FF.Init("CoTank", function()
             return
         end
         layout()
+        if sample then
+            sample.draw()
+            return
+        end
         M.UpdateHealth()
         M.UpdatePower()
         M.UpdateTarget()
@@ -531,6 +542,11 @@ FF.Init("CoTank", function()
     end
 
     local function assign()
+        if sample then
+            pending = true -- the preview owns the frame; catch up when it ends
+            refresh() -- redraw the sample with the changed settings
+            return
+        end
         if InCombatLockdown() then
             pending = true
             -- the roster can shuffle raid unit IDs mid-fight; the click target
@@ -642,6 +658,114 @@ FF.Init("CoTank", function()
                 btn.anchor = a
             end
             btn.anchor:SetShown(unlocked)
+        end
+    end
+
+    -- Preview: the real frame, current settings, a made-up co-tank. The secure
+    -- button only changes out of combat; its unit is cleared so clicks do nothing.
+    do
+        local PREVIEW_SECONDS = 30
+        local SAMPLE_DEBUFFS = { { 11597, 5 }, { 12294 }, { 10894 }, { 6343 }, { 1160 }, { 116 }, { 172 }, { 1715 } }
+        local timer
+
+        local function draw()
+            local s = sample
+            btn.name:SetText(s.name)
+            btn.health:SetMinMaxValues(0, 1)
+            btn.health:SetValue(s.hp)
+            if db.colorBy == "health" then
+                paint(gradient(s.hp))
+            else
+                local c = db.colorBy == "class" and RAID_CLASS_COLORS[s.class]
+                    or db.healthColor or { r = GREEN[1], g = GREEN[2], b = GREEN[3] }
+                paint(c.r, c.g, c.b, true)
+            end
+            btn.pct:SetText(db.showPct and ("%d%%"):format(s.hp * 100) or "")
+            local c = PowerBarColor and PowerBarColor.RAGE or { r = 1, g = 0, b = 0 }
+            btn.power:SetStatusBarColor(c.r, c.g, c.b)
+            btn.power:SetMinMaxValues(0, 100)
+            btn.power:SetValue(s.rage)
+            local t = btn.tgt
+            t.name:SetText(db.targetName and s.target or "")
+            t.hp:SetText(db.targetHP and ("%d%%"):format(s.targetHP * 100) or "")
+            if t.icon.SetSpriteSheetCell then
+                t.icon:SetSpriteSheetCell(s.mark, 4, 4)
+            else
+                local col, row = (s.mark - 1) % 4, math.floor((s.mark - 1) / 4)
+                t.icon:SetTexCoord(col / 4, (col + 1) / 4, row / 4, (row + 1) / 4)
+            end
+            t.icon:SetAlpha(1)
+            -- our own icons stand in for the game-rendered row (it shows real auras)
+            if btn.container then
+                btn.container:Hide()
+            end
+            local hide, n = hiddenSet(), 0
+            for i = 1, MAX_AURAS do
+                btn.auras[i]:Hide()
+                btn.auras[i].count:SetText("")
+            end
+            if db.debuffs then
+                for _, d in ipairs(SAMPLE_DEBUFFS) do
+                    if n >= db.debuffCount then
+                        break
+                    end
+                    if not hide[d[1]] then
+                        n = n + 1
+                        local a = btn.auras[n]
+                        FF.SetIcon(a, C_Spell.GetSpellTexture(d[1]) or "Interface\\Icons\\INV_Misc_QuestionMark")
+                        a:Show()
+                        if d[2] then
+                            a.count:SetText(d[2])
+                        end
+                    end
+                end
+            end
+            M.PlaceAuras(n)
+        end
+
+        local function stop()
+            if timer then
+                timer:Cancel()
+                timer = nil
+            end
+            if not sample then
+                return
+            end
+            sample = nil
+            FF.print("Co-tank preview cleared.")
+            -- wipe the sample values the real updates may not overwrite
+            btn.pct:SetText("")
+            btn.health:SetValue(0)
+            btn.power:SetValue(0)
+            if InCombatLockdown() then
+                pending = true -- the secure frame catches up when combat ends
+                setName(unit)
+                refresh()
+            else
+                assign()
+            end
+        end
+
+        function M.Preview()
+            if sample then
+                stop()
+                return
+            end
+            if InCombatLockdown() then
+                FF.print("Co-tank preview only works out of combat.")
+                return
+            end
+            if not btn then
+                build()
+            end
+            sample = { name = "Brakkus", class = "WARRIOR", hp = 0.72, rage = 45,
+                target = "Ragnaros", targetHP = 0.63, mark = 8, draw = draw }
+            UnregisterUnitWatch(btn)
+            btn:SetAttribute("unit", nil)
+            btn:Show()
+            refresh()
+            timer = C_Timer.NewTimer(PREVIEW_SECONDS, stop)
+            FF.print(("Co-tank preview for %ds, press Preview again to hide."):format(PREVIEW_SECONDS))
         end
     end
 
