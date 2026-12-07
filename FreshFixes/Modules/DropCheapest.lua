@@ -21,11 +21,15 @@ FF.Init("DropCheapest", function()
 
     local numSlots, pickup = C_Container.GetContainerNumSlots, C_Container.PickupContainerItem
     local getItemInfo = C_Item.GetItemInfo
+    local readable = FF.readable
+
+    -- Item classes never offered: projectiles (ammo stacks look "cheap") and quest items.
+    local SKIP_CLASS = { [6] = true, [12] = true }
 
     local function slotInfo(bag, slot)
         local i = C_Container.GetContainerItemInfo(bag, slot)
-        if i then
-            return i.hyperlink, i.stackCount, i.quality, i.isLocked, i.isBound, i.itemID
+        if i and readable(i.hyperlink) then
+            return i.hyperlink, i.stackCount, i.quality, i.isLocked, i.isBound, i.itemID, i.hasNoValue
         end
     end
 
@@ -34,22 +38,22 @@ FF.Init("DropCheapest", function()
         return q and (q.isQuestItem or q.questID) and true
     end
 
-    local function vendorPrice(link, itemID)
-        local price = select(11, getItemInfo(link or itemID)) -- vendor sell price
-        return type(price) == "number" and price or 0
+    -- Quivers, ammo pouches, soul / herb / enchanting bags: never pick from these.
+    local function specialBag(bag)
+        if bag == 0 then return false end
+        local _, family = C_Container.GetContainerNumFreeSlots(bag)
+        return type(family) == "number" and family ~= 0
     end
 
+    -- name is nil until the client has the item cached; callers skip those.
     local function resolveItem(link, itemID, quality)
-        local name, _, q, _, _, _, _, _, _, texture, sell, classID = getItemInfo(link or itemID)
+        local name, _, q, _, _, _, _, _, _, texture, sell, classID, _, bindType = getItemInfo(link or itemID)
         if not name and itemID then
             pcall(C_Item.RequestLoadItemDataByID, itemID)
         end
-        if quality == nil or quality < 0 then quality = q end
+        if type(quality) ~= "number" or quality < 0 then quality = q end
         local price = type(sell) == "number" and sell or 0
-        if price <= 0 then
-            price = vendorPrice(link, itemID)
-        end
-        return name, quality, texture, price, classID
+        return name, quality, texture, price, classID, bindType
     end
 
     local function bagFree()
@@ -58,8 +62,7 @@ FF.Init("DropCheapest", function()
             local n = numSlots(bag) or 0
             total = total + n
             for slot = 1, n do
-                local link = slotInfo(bag, slot)
-                if not link then free = free + 1 end
+                if not C_Container.GetContainerItemInfo(bag, slot) then free = free + 1 end
             end
         end
         return free, total
@@ -69,27 +72,35 @@ FF.Init("DropCheapest", function()
         limit = math.max(1, math.floor(tonumber(limit) or db.showCount or 4))
         local list = {}
         for bag = 0, NUM_BAG_SLOTS or 4 do
-            for slot = 1, numSlots(bag) or 0 do
-                local link, count, quality, locked, bound, itemID = slotInfo(bag, slot)
-                if link and not locked then
-                    local name, q, texture, price, classID = resolveItem(link, itemID, quality)
-                    if type(q) == "number" and q <= (db.maxQuality or 0) then
-                        local ok = not isQuest(bag, slot) and classID ~= 12
-                            and (price > 0 or q == 0)
-                            and not (bound and db.skipBound and q > 0)
-                        if ok then
-                            list[#list + 1] = {
-                                bag = bag, slot = slot, link = link, count = count or 1,
-                                quality = q, value = price * (count or 1),
-                                name = name, texture = texture,
-                            }
+            if not specialBag(bag) then
+                for slot = 1, numSlots(bag) or 0 do
+                    local link, count, quality, locked, bound, itemID, noValue = slotInfo(bag, slot)
+                    if link and not locked then
+                        local name, q, texture, price, classID, bindType = resolveItem(link, itemID, quality)
+                        if noValue then price = 0 end
+                        if name and type(q) == "number" and q <= (db.maxQuality or 0) then
+                            -- Unsellable items are only offered as greys, and always confirm.
+                            local ok = not isQuest(bag, slot) and not SKIP_CLASS[classID] and bindType ~= 4
+                                and (price > 0 or q == 0)
+                                and not (bound and db.skipBound and q > 0)
+                            if ok then
+                                count = (type(count) == "number" and count > 0) and count or 1
+                                list[#list + 1] = {
+                                    bag = bag, slot = slot, link = link, count = count, itemID = itemID,
+                                    quality = q, value = price * count,
+                                    name = name, texture = texture,
+                                }
+                            end
                         end
                     end
                 end
             end
         end
+        -- Greys first, priced before unsellable, then cheapest stack.
         table.sort(list, function(a, b)
             if a.quality ~= b.quality then return a.quality < b.quality end
+            local av, bv = a.value > 0, b.value > 0
+            if av ~= bv then return av end
             if a.value ~= b.value then return a.value < b.value end
             return (a.link or "") < (b.link or "")
         end)
@@ -137,37 +148,50 @@ FF.Init("DropCheapest", function()
         return ("%s%s (%s)"):format(it.link, it.count > 1 and ("x" .. it.count) or "", money(it.value))
     end
 
+    -- Only ever runs from a click, the confirm popup's Yes, or a typed /ff drop
+    -- (all hardware events). Never leaves the cursor holding the item.
     local function delete(it)
-        if InCombatLockdown() or CursorHasItem() then return end
-        local link = slotInfo(it.bag, it.slot)
-        if link ~= it.link then
+        if InCombatLockdown() then
+            FF.print("Can't delete items in combat")
+            return
+        end
+        if CursorHasItem() or (SpellIsTargeting and SpellIsTargeting()) then
+            -- A held item or targeting cursor (enchant, poison...) would act on the bag slot.
+            FF.print("Clear your cursor first")
+            return
+        end
+        local link, _, _, locked = slotInfo(it.bag, it.slot)
+        if link ~= it.link or locked or isQuest(it.bag, it.slot) then
             FF.print("Bags changed, try again")
+            M.Refresh()
             return
         end
         ClearCursor()
         pickup(it.bag, it.slot)
-        if CursorHasItem() then
+        local kind, cursorID = GetCursorInfo()
+        if kind == "item" and (not it.itemID or cursorID == it.itemID) then
             DeleteCursorItem()
             FF.print("Deleted " .. describe(it))
         end
+        if CursorHasItem() then ClearCursor() end
         M.Refresh()
     end
 
     StaticPopupDialogs.FF_DROP_CHEAPEST = {
         text = "Delete %s?",
         button1 = YES, button2 = NO,
-        OnAccept = function(_, it) delete(it) end,
-        timeout = 0, whileDead = true, hideOnEscape = true, preferredIndex = 3,
+        OnAccept = function(_, it) if it then delete(it) end end,
+        timeout = 0, whileDead = true, hideOnEscape = true, showAlert = true, preferredIndex = 3,
     }
 
+    -- Above grey, or with no vendor price: always confirm first.
     local function dropItem(it)
         if not it then
             FF.print("Nothing cheap enough to drop")
             return
         end
-        if it.quality > 0 then
-            local p = StaticPopup_Show("FF_DROP_CHEAPEST", describe(it))
-            if p then p.data = it end
+        if it.quality > 0 or it.value <= 0 then
+            StaticPopup_Show("FF_DROP_CHEAPEST", describe(it), nil, it)
         else
             delete(it)
         end
@@ -360,7 +384,7 @@ FF.Init("DropCheapest", function()
 
     FF.Settings("DropCheapest", function(L)
         L:Header("Drop cheapest item")
-        L:Desc("Shows free bag slots and the cheapest junk icons with vendor sell price. Left-click an icon to delete. Quest items are never touched; anything above grey always asks first. Shift-drag to move.")
+        L:Desc("Shows free bag slots and the cheapest junk icons with vendor sell price. Left-click an icon to delete. Quest items, ammo and special bags (quiver, soul bag...) are never touched; anything above grey or with no vendor price asks first. Shift-drag to move.")
         L:Toggle("Show the drop window", db, "button", { onChange = M.Apply })
         L:Toggle("Hide window background", db, "hideBackground", {
             onChange = function()
