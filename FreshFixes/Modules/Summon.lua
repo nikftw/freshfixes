@@ -1,7 +1,8 @@
 local _, FF = ...
 
 -- Warlock helper: announce Ritual of Summoning to the group (and optionally
--- whisper the target), plus a queue of people who typed "123" / "summon".
+-- whisper the target), plus a queue of group members who typed "123" /
+-- "summon" in party/raid chat or a whisper.
 -- Listeners only exist while needed: warlock, the feature on, and (unless
 -- allowed) not inside a raid instance. Otherwise nothing is registered.
 FF.Init("Summon", function()
@@ -14,14 +15,57 @@ FF.Init("Summon", function()
         keywords = "123, summon, sum, summ, summon pls, summon please, sum pls, summon plz",
         expiry = 15, removeArrived = true, showTitle = true, width = 200,
     })
-    local RITUAL_ID = 698
+    local RITUAL_ID = 698 -- Ritual of Summoning (one rank, warlock spellbook)
     local isWarlock = select(2, UnitClass("player")) == "WARLOCK"
 
     local spellName = C_Spell.GetSpellName
     local ritualName = spellName(RITUAL_ID) or "Ritual of Summoning"
 
-    local queue = {} -- [key] = { name, time }
+    -- C_ChatInfo.SendChatMessage replaces the deprecated global on Forever.
+    -- Skip while chat messaging is locked down (encounters); never error.
+    local function send(msg, channel, target)
+        if C_ChatInfo.InChatMessagingLockdown and C_ChatInfo.InChatMessagingLockdown() then
+            return
+        end
+        pcall(C_ChatInfo.SendChatMessage or SendChatMessage, msg, channel, nil, target)
+    end
+
+    local function known(id)
+        local isKnown = C_SpellBook and C_SpellBook.IsSpellKnown or IsSpellKnown
+        local ok, r = pcall(isKnown, id)
+        return ok and readable(r) and r or false
+    end
+
+    local queue = {} -- [key] = { name, time (first asked), seen (last asked) }
     local win
+
+    local function myZone()
+        local z = GetRealZoneText()
+        return readable(z) and z or nil
+    end
+
+    -- Zone of a group member: raid roster first (covers non-guildies), then
+    -- the guild roster. nil when unknown.
+    local function zoneOf(key, u)
+        local i = u and tonumber(u:match("^raid(%d+)$"))
+        if i then
+            local zone = select(7, GetRaidRosterInfo(i))
+            if readable(zone) and type(zone) == "string" and zone ~= "" then
+                return zone
+            end
+        end
+        local r = FF.GuildMember(key)
+        local zone = r and r.zone
+        if readable(zone) and type(zone) == "string" and zone ~= "" then
+            return zone
+        end
+    end
+
+    -- Close enough to be drawn (same zone, roughly 100 yards)
+    local function nearby(u)
+        local v = u and UnitIsVisible(u)
+        return readable(v) and v or false
+    end
 
     local function refresh()
         if not (isWarlock and db.queue) or not next(queue) then
@@ -34,7 +78,7 @@ FF.Init("Summon", function()
             win = FF.ListWindow("Summon", "Summon queue", db.width, 20)
             win:SetTitleShown(db.showTitle)
         end
-        local rows, roster, myZone = {}, FF.GuildRoster(), GetRealZoneText()
+        local rows, here = {}, myZone()
         local list = {}
         for key, q in pairs(queue) do
             list[#list + 1] = { key = key, q = q }
@@ -43,14 +87,13 @@ FF.Init("Summon", function()
             return a.q.time < b.q.time
         end)
         for _, e in ipairs(list) do
-            local r = roster[e.key]
-            local zone = r and r.zone or "?"
             local u = FF.UnitByKey(e.key)
+            local zone = zoneOf(e.key, u)
             local class = u and select(2, UnitClass(u))
             rows[#rows + 1] = {
                 text = FF.ClassColor(class, e.q.name),
-                right = zone == myZone and "|cff00ff00here|r" or zone,
-                tooltip = e.q.name .. "\n" .. zone .. "\nClick to remove",
+                right = (nearby(u) or (zone and zone == here)) and "|cff00ff00here|r" or zone or "?",
+                tooltip = e.q.name .. "\n" .. (zone or "Zone unknown") .. "\nClick to remove",
                 onClick = function()
                     queue[e.key] = nil
                     refresh()
@@ -61,44 +104,63 @@ FF.Init("Summon", function()
         win:Show()
     end
 
+    local wordsFor, wordSet -- cached until the keyword setting changes
     local function words()
-        local w = {}
-        for k in (db.keywords or ""):gmatch("[^,]+") do
-            k = k:match("^%s*(.-)%s*$"):lower()
-            if k ~= "" then
-                w[k] = true
+        local s = db.keywords or ""
+        if s ~= wordsFor then
+            wordsFor, wordSet = s, {}
+            for k in s:gmatch("[^,]+") do
+                k = k:match("^%s*(.-)%s*$"):lower()
+                if k ~= "" then
+                    wordSet[k] = true
+                end
             end
         end
-        return w
+        return wordSet
     end
 
+    -- Party / raid chat and whispers. Text and sender are secret during chat
+    -- lockdown (encounters): those are skipped. Only group members queue.
     local function onChat(_, _, msg, author)
-        if not (readable(msg) and readable(author)) then
+        if not (readable(msg) and readable(author)) or type(msg) ~= "string" then
             return
         end
-        local l = msg:lower():match("^%s*(.-)[%s!%.]*$")
+        local l = msg:lower():match("^%s*(.-)[%s!%.%?]*$")
         if not words()[l] then
             return
         end
-        local display, key = FF.Identity(author)
-        if key and key ~= FF.UnitKey("player") then
-            queue[key] = { name = display:match("^[^%-]+"), time = GetTime() }
-            refresh()
+        local _, key = FF.Identity(author)
+        key = FF.CanonicalKey(key)
+        local u = key and FF.UnitByKey(key)
+        if not u or UnitIsUnit(u, "player") then
+            return
         end
+        key = FF.UnitKey(u) or key
+        for k in pairs(queue) do -- same person under another realm spelling
+            if k ~= key and FF.SameChar(k, key) then
+                queue[k] = nil
+            end
+        end
+        local display = FF.UnitIdentity(u) or author
+        local now = GetTime() -- keep the place in line, restart the expiry
+        queue[key] = { name = display:match("^[^%-]+"), time = queue[key] and queue[key].time or now, seen = now }
+        refresh()
     end
     local chat = CreateFrame("Frame")
     chat:SetScript("OnEvent", onChat)
 
-    -- Drop stale requests and people who arrived (only while the queue listens).
+    -- Drop stale requests and people who left or arrived (only while the queue listens).
     local function sweep()
         if not next(queue) then
             return
         end
-        local now, roster, myZone = GetTime(), FF.GuildRoster(), GetRealZoneText()
+        FF.RequestGuildRoster() -- keep guild zones fresh (throttled)
+        local now, here = GetTime(), myZone()
         for key, q in pairs(queue) do
-            local r = roster[key]
             local u = FF.UnitByKey(key)
-            if now - q.time > db.expiry * 60 or not u or (db.removeArrived and r and r.zone == myZone) then
+            local zone = u and zoneOf(key, u)
+            if now - (q.seen or q.time) > db.expiry * 60 or not u
+                or (db.removeArrived and (nearby(u) or (zone and zone == here))) then
                 queue[key] = nil
             end
         end
@@ -111,30 +173,42 @@ FF.Init("Summon", function()
         if not db.announce or not readable(spellID) then
             return
         end
-        if spellID ~= RITUAL_ID and spellName(spellID) ~= ritualName then
+        -- By name only for our own spellbook spell, so clicking another
+        -- warlock's portal (a same-named channel) is not announced.
+        if spellID ~= RITUAL_ID and not (spellName(spellID) == ritualName and known(spellID)) then
             return
         end
+        -- START and CHANNEL_START both fire for one ritual: announce once
         if GetTime() - lastAnnounce < 8 or not IsInGroup() then
             return
         end
         lastAnnounce = GetTime()
-        local target
-        if UnitExists("target") and UnitIsPlayer("target") and (UnitInParty("target") or UnitInRaid("target")) then
-            target = UnitName("target")
+        local target, whisperTo
+        if UnitExists("target") and UnitIsPlayer("target") and not UnitIsUnit("target", "player")
+            and (UnitInParty("target") or UnitInRaid("target")) then
+            local display = FF.UnitIdentity("target") -- "First Surname-Realm"
+            local name = display and display:match("^[^%-]+") or UnitName("target")
+            local full = GetUnitName("target", true)
+            target = readable(name) and type(name) == "string" and name or nil
+            whisperTo = readable(full) and full or target
             local key = FF.UnitKey("target")
             if key then
-                queue[key] = nil
+                for k in pairs(queue) do
+                    if FF.SameChar(k, key) then
+                        queue[k] = nil
+                    end
+                end
                 refresh()
             end
         end
         local channel = db.channel ~= "auto" and db.channel or (IsInRaid() and "RAID" or "PARTY")
         if target then
-            SendChatMessage((db.message:gsub("%%t", target)), channel)
-            if db.whisper then
-                SendChatMessage(db.whisperText, "WHISPER", nil, GetUnitName("target", true))
+            send((db.message:gsub("%%t", (target:gsub("%%", "%%%%")))), channel)
+            if db.whisper and whisperTo then
+                send(db.whisperText, "WHISPER", whisperTo)
             end
         else
-            SendChatMessage(db.messageNoTarget, channel)
+            send(db.messageNoTarget, channel)
         end
     end)
 
@@ -152,7 +226,7 @@ FF.Init("Summon", function()
         end
         local q = active and db.queue
         if q then
-            for _, ev in ipairs({ "CHAT_MSG_PARTY", "CHAT_MSG_PARTY_LEADER", "CHAT_MSG_RAID", "CHAT_MSG_RAID_LEADER" }) do
+            for _, ev in ipairs({ "CHAT_MSG_PARTY", "CHAT_MSG_PARTY_LEADER", "CHAT_MSG_RAID", "CHAT_MSG_RAID_LEADER", "CHAT_MSG_WHISPER" }) do
                 chat:RegisterEvent(ev)
             end
             sweeper = sweeper or C_Timer.NewTicker(20, sweep)
@@ -186,7 +260,7 @@ FF.Init("Summon", function()
         L:Input("Whisper text", db, "whisperText", { dep = function() return db.announce and db.whisper end, width = 300, indent = 12 })
 
         L:Header("Summon queue")
-        L:Toggle("Show the summon request queue", db, "queue", { onChange = listen, tip = "Only warlocks see it. Listens to party/raid chat only while on." })
+        L:Toggle("Show the summon request queue", db, "queue", { onChange = listen, tip = "Only warlocks see it. Listens to party/raid chat and whispers from group members only while on." })
         local q = function() return db.queue end
         L:Input("Trigger words", db, "keywords", { dep = q, width = 300, tip = "Comma separated. The whole message must match one." })
         L:Slider("Forget requests after", db, "expiry", 1, 60, 1, { dep = q, fmt = function(v) return v .. " min" end })
