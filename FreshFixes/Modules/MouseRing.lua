@@ -47,11 +47,14 @@ FF.Init("MouseRing", function()
     local SHOWS = { { "always", "Always" }, { "combat", "In combat" }, { "ooc", "Out of combat" } }
     local TRAIL_SHAPES = { { "glow", "Glow" }, { "disc", "Dot" }, { "ring_t2", "Ring" } }
 
-    -- Melee range check: an ability every class of that type has. Override per character.
+    -- Melee range check: a melee ability of that class (checked by name, so
+    -- whatever rank you know counts), then Auto Attack. Override per ring.
+    -- Level-60 spells: Heroic Strike, Sinister Strike, Raptor Strike, Maul,
+    -- Stormstrike (paladins have no melee-range spell: Judgement is 10 yd).
     local MELEE_SPELLS = {
-        WARRIOR = 78, ROGUE = 1752, PALADIN = 20271, HUNTER = 2973, DRUID = 6807,
-        SHAMAN = 17364, DEATHKNIGHT = 49998, MONK = 100780, DEMONHUNTER = 162243,
+        WARRIOR = 78, ROGUE = 1752, HUNTER = 2973, DRUID = 6807, SHAMAN = 17364,
     }
+    local AUTO_ATTACK = 6603
 
     local _, myClass = UnitClass("player")
     local function classRGB()
@@ -78,6 +81,19 @@ FF.Init("MouseRing", function()
         end
         local info = C_Spell.GetSpellInfo(v)
         return info and info.spellID
+    end
+
+    -- Spell ID -> name, so range checks use the rank you know
+    local spellNames = {}
+    local function spellName(id)
+        if not spellNames[id] then
+            local info = C_Spell.GetSpellInfo(id)
+            local name = info and info.name
+            if readable(name) and type(name) == "string" and name ~= "" then
+                spellNames[id] = name
+            end
+        end
+        return spellNames[id] or id
     end
 
     local holder, trailFrame
@@ -182,10 +198,12 @@ FF.Init("MouseRing", function()
     ---------------------------------------------------------------------------
     local cooldownOf = FF.SpellCooldown
 
-    -- Hidden cooldown: let the Cooldown widget draw it without us reading it.
-    local function drawHidden(f, id)
-        if f.cd.SetCooldownFromDurationObject then
-            local ok, dur = pcall(C_Spell.GetSpellCooldownDuration, id)
+    -- Hidden (secret) cooldown: SetCooldown refuses secret times from add-on
+    -- code, so hand the Cooldown widget a duration object instead - it draws
+    -- it without us reading it. ignoreGCD: the spell's own cooldown only.
+    local function drawHidden(f, id, ignoreGCD)
+        if f.cd.SetCooldownFromDurationObject and C_Spell.GetSpellCooldownDuration then
+            local ok, dur = pcall(C_Spell.GetSpellCooldownDuration, id, ignoreGCD and true or false)
             if ok and dur and pcall(f.cd.SetCooldownFromDurationObject, f.cd, dur) then
                 return true
             end
@@ -194,31 +212,55 @@ FF.Init("MouseRing", function()
         return cd and pcall(f.cd.SetCooldown, f.cd, cd.startTime, cd.duration) or false
     end
 
-    -- Hasted global cooldown estimate, for showing/hiding the ring
+    -- Global cooldown length: the last one we could read (1s for energy
+    -- users, 1.5s otherwise), until one has been seen a hasted guess.
+    local seenGCD
     local function gcdEstimate()
+        if seenGCD then
+            return seenGCD
+        end
         local haste = GetHaste and GetHaste() or 0
         if not readable(haste) or type(haste) ~= "number" then
             haste = 0
         end
-        return math.max(0.75, 1.5 / (1 + haste / 100))
+        local base = myClass == "ROGUE" and 1 or 1.5
+        return math.max(base / 1.5, base / (1 + haste / 100))
     end
 
-    -- Global cooldown: Forever has no 61304 "Global Cooldown" spell, so it is
-    -- read from the spell just cast. When those times are secret (combat), the
-    -- game can still draw them; otherwise a hasted 1.5s estimate is used.
+    -- Global cooldown: read from 61304 "Global Cooldown" if the client has
+    -- it, otherwise from the spell just cast. When the times are secret
+    -- (combat), the Cooldown widget draws them from a duration object, or a
+    -- guess of the GCD length is used.
+    local GCD_SPELL = 61304
     local function startGCD(f, castID, now)
+        if C_Spell.GetSpellCooldown(GCD_SPELL) then
+            local start, duration, hidden = cooldownOf(GCD_SPELL)
+            if start then
+                f.cd:SetCooldown(start, duration)
+                f.activeUntil = start + duration
+                seenGCD = duration
+                return
+            end
+            if hidden and drawHidden(f, GCD_SPELL) then
+                f.activeUntil = now + gcdEstimate()
+                return
+            end
+        end
         local start, duration, hidden = cooldownOf(castID)
         if start and duration <= 1.5 then
             f.cd:SetCooldown(start, duration)
             f.activeUntil = start + duration
+            seenGCD = duration
             return
         end
         local info = C_Spell.GetSpellCooldown(castID)
-        local onGCD = info and info.isOnGCD
-        if readable(onGCD) and onGCD == false and not hidden then
+        local onGCD = info and info.isOnGCD -- never secret
+        if onGCD == false and not hidden then
             return -- spell doesn't trigger the global cooldown
         end
-        if hidden and drawHidden(f, castID) then
+        -- On the GCD: its cooldown is the GCD, so the game can draw it. A
+        -- spell on its own longer cooldown would draw that, so guess instead.
+        if hidden and onGCD and drawHidden(f, castID) then
             f.activeUntil = now + gcdEstimate()
             return
         end
@@ -259,13 +301,13 @@ FF.Init("MouseRing", function()
                         local info = C_Spell.GetSpellCooldown(id)
                         local active, onGCD = info and info.isActive, info and info.isOnGCD
                         if readable(active) and active ~= nil then
-                            if active and not (readable(onGCD) and onGCD) and drawHidden(f, id) then
+                            if active and not onGCD and drawHidden(f, id, true) then
                                 f.activeUntil = math.huge
                             elseif not active then
                                 f.cd:Clear()
                                 f.activeUntil = 0
                             end
-                        elseif drawHidden(f, id) then
+                        elseif drawHidden(f, id, true) then
                             f.activeUntil = now + 2
                         end
                     else
@@ -281,19 +323,33 @@ FF.Init("MouseRing", function()
         if not holder then
             return
         end
+        -- start / pushback re-read the bar; stop clears it
+        local channel = event == "UNIT_SPELLCAST_CHANNEL_START" or event == "UNIT_SPELLCAST_CHANNEL_UPDATE"
+        local cast = event == "UNIT_SPELLCAST_START" or event == "UNIT_SPELLCAST_DELAYED"
         local startMS, endMS
-        if event == "UNIT_SPELLCAST_START" then
+        if cast then
             startMS, endMS = select(4, UnitCastingInfo("player"))
-        elseif event == "UNIT_SPELLCAST_CHANNEL_START" then
+        elseif channel then
             startMS, endMS = select(4, UnitChannelInfo("player"))
         end
         local ok = readable(startMS) and readable(endMS) and startMS and endMS
+        -- secret times: the game's own duration object, cleared again by STOP
+        local dur
+        if not ok and (cast or channel) then
+            local getDur = channel and UnitChannelDuration or UnitCastingDuration
+            if getDur then
+                local good, d = pcall(getDur, "player")
+                dur = good and d or nil
+            end
+        end
         for i, r in ipairs(db.rings) do
             local f = frames[i]
             if f and r.kind == "cast" then
                 if ok then
                     f.cd:SetCooldown(startMS / 1000, (endMS - startMS) / 1000)
                     f.activeUntil = endMS / 1000
+                elseif dur and pcall(f.cd.SetCooldownFromDurationObject, f.cd, dur) then
+                    f.activeUntil = math.huge
                 else
                     f.cd:Clear()
                     f.activeUntil = 0
@@ -305,7 +361,8 @@ FF.Init("MouseRing", function()
     ---------------------------------------------------------------------------
     -- Trail
     ---------------------------------------------------------------------------
-    local points, dots = {}, {}
+    local points, dots, spare = {}, {}, {}
+    local shownDots, trailX, trailY = 0, -1000, -1000
 
     local function hueRGB(h)
         local i = math.floor(h * 6)
@@ -339,13 +396,19 @@ FF.Init("MouseRing", function()
             trailFrame:SetFrameStrata("TOOLTIP")
         end
         trailFrame:Show()
-        local p = points[1]
-        if not p or math.abs(p.x - x) + math.abs(p.y - y) > 2 then
-            table.insert(points, 1, { x = x, y = y, t = now })
+        if math.abs(trailX - x) + math.abs(trailY - y) > 2 then -- moved: new point
+            trailX, trailY = x, y
+            local p = table.remove(spare) or {} -- reuse old points: no garbage per frame
+            p.x, p.y, p.t = x, y, now
+            table.insert(points, 1, p)
         end
         while #points > db.trailLength or (points[#points] and now - points[#points].t > db.trailDuration) do
-            table.remove(points)
+            spare[#spare + 1] = table.remove(points)
         end
+        if #points == 0 and shownDots == 0 then
+            return -- cursor resting, trail faded out
+        end
+        shownDots = #points
         local tr, tg, tb = pick(db.trailClassColor, db.trailColor, { r = 1, g = 1, b = 1 })
         local tex = MEDIA .. db.trailShape
         for i = 1, math.max(#points, #dots) do
@@ -379,13 +442,20 @@ FF.Init("MouseRing", function()
     ---------------------------------------------------------------------------
     -- Out of range (per ring): melee by default, or a spell's range
     ---------------------------------------------------------------------------
+    local checks = {}
     local function inRange(spell)
         if not UnitExists("target") or not UnitCanAttack("player", "target") or UnitIsDead("target") then
             return true
         end
-        local id = spellID(spell) or MELEE_SPELLS[myClass]
-        if id then
-            local r = C_Spell.IsSpellInRange(id, "target")
+        wipe(checks)
+        if (type(spell) == "string" and spell ~= "") or type(spell) == "number" then
+            checks[1] = tonumber(spell) or spell
+        else
+            checks[1] = MELEE_SPELLS[myClass] and spellName(MELEE_SPELLS[myClass]) or nil
+            checks[#checks + 1] = spellName(AUTO_ATTACK)
+        end
+        for _, s in ipairs(checks) do
+            local r = C_Spell.IsSpellInRange(s, "target")
             if readable(r) and r ~= nil then
                 return r and true or false
             end
@@ -442,8 +512,11 @@ FF.Init("MouseRing", function()
         if math.abs(x - lastX) + math.abs(y - lastY) > 0.5 then
             lastX, lastY, lastMove = x, y, now
         end
-        self:ClearAllPoints()
-        self:SetPoint("CENTER", UIParent, "BOTTOMLEFT", x, y)
+        if x ~= self.x or y ~= self.y then -- only re-anchor when the cursor moved
+            self.x, self.y = x, y
+            self:ClearAllPoints()
+            self:SetPoint("CENTER", UIParent, "BOTTOMLEFT", x, y)
+        end
 
         local alpha = 1
         if db.hideRightClick and ((IsMouselooking and IsMouselooking()) or IsMouseButtonDown("RightButton")) then
@@ -510,9 +583,20 @@ FF.Init("MouseRing", function()
     M.Update = update
 
     local castEvents = CreateFrame("Frame")
-    castEvents:SetScript("OnEvent", function(_, event, _, _, castID)
-        if event == "UNIT_SPELLCAST_START" or event == "UNIT_SPELLCAST_SUCCEEDED" or event == "UNIT_SPELLCAST_CHANNEL_START" then
-            updateCooldowns("CAST", readable(castID) and castID or nil)
+    -- A cast-time spell starts the GCD at UNIT_SPELLCAST_START; its SUCCEEDED
+    -- at the end of the cast must not start a second one.
+    local castGUID
+    castEvents:SetScript("OnEvent", function(_, event, _, guid, spell)
+        guid = readable(guid) and guid or nil
+        local trigger = event == "UNIT_SPELLCAST_START" or event == "UNIT_SPELLCAST_CHANNEL_START"
+        if event == "UNIT_SPELLCAST_START" then
+            castGUID = guid
+        elseif event == "UNIT_SPELLCAST_SUCCEEDED" then
+            trigger = not (guid and guid == castGUID)
+            castGUID = nil
+        end
+        if trigger then
+            updateCooldowns("CAST", readable(spell) and spell or nil)
         end
         if event ~= "UNIT_SPELLCAST_SUCCEEDED" then
             castUpdate(event)
@@ -545,6 +629,8 @@ FF.Init("MouseRing", function()
         if cast then -- STOP also fires after an interrupt / failure
             castEvents:RegisterUnitEvent("UNIT_SPELLCAST_STOP", "player")
             castEvents:RegisterUnitEvent("UNIT_SPELLCAST_CHANNEL_STOP", "player")
+            castEvents:RegisterUnitEvent("UNIT_SPELLCAST_DELAYED", "player") -- pushback
+            castEvents:RegisterUnitEvent("UNIT_SPELLCAST_CHANNEL_UPDATE", "player")
         end
         FF.Listen("SPELL_UPDATE_COOLDOWN", updateCooldowns, spell)
         FF.Listen("PLAYER_TARGET_CHANGED", targetChanged, range)
