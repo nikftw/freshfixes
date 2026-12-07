@@ -71,6 +71,7 @@ FF.Init("Resurrect", function()
 
     local casts = {} -- [caster unit name] = { caster, class, target, startT, endT, guid, done, stopT }
     local display, rows = nil, {}
+    local sample -- sample casts while the settings Preview is on
 
     ---------------------------------------------------------------------------
     -- Display
@@ -139,19 +140,29 @@ FF.Init("Resurrect", function()
         end
         local now = GetTime()
         local list = {}
-        for key, c in pairs(casts) do
-            -- done: shown 2s. Stopped without success, or never heard from
-            -- again (events hidden mid-encounter): dropped.
-            if c.done and now > c.done + 2 or not c.done and (c.stopT and now > c.stopT + 1 or now > c.endT + 2) then
-                casts[key] = nil
-            elseif c.done or not c.stopT then
+        if sample then
+            -- preview bars run on a loop; the "done" one stays
+            for _, c in ipairs(sample) do
+                if not c.done and now > c.endT then
+                    c.startT, c.endT = now, now + (c.endT - c.startT)
+                end
                 list[#list + 1] = c
+            end
+        else
+            for key, c in pairs(casts) do
+                -- done: shown 2s. Stopped without success, or never heard from
+                -- again (events hidden mid-encounter): dropped.
+                if c.done and now > c.done + 2 or not c.done and (c.stopT and now > c.stopT + 1 or now > c.endT + 2) then
+                    casts[key] = nil
+                elseif c.done or not c.stopT then
+                    list[#list + 1] = c
+                end
             end
         end
         table.sort(list, function(a, b)
             return a.endT < b.endT
         end)
-        if not windowOpen() or #list == 0 then
+        if not (sample or windowOpen()) or #list == 0 then
             if not display.unlocked then
                 display:Hide()
             end
@@ -448,6 +459,53 @@ FF.Init("Resurrect", function()
             display:Show()
         else
             M.Refresh()
+        end
+    end
+
+    -- Settings Preview: the bars filled with sample casts. Sample casts live
+    -- apart from the real ones; nothing is announced or sent.
+    do
+        local timer
+        local function stop()
+            if timer then
+                timer:Cancel()
+                timer = nil
+            end
+            sample = nil
+            M.Refresh()
+        end
+        function M.Preview()
+            if sample then
+                stop()
+                FF.print("Resurrect preview cleared.")
+                return
+            end
+            if not db.track then
+                FF.print("Turn on \"Show who is resurrecting whom\" first, then press Preview.")
+                return
+            end
+            if not display then
+                build()
+            end
+            local now = GetTime()
+            local function cast(caster, class, target, targetClass, total, part)
+                return { caster = caster, class = class, target = target, targetClass = targetClass,
+                    startT = now - part * total, endT = now + (1 - part) * total }
+            end
+            sample = {
+                cast("Uther", "PALADIN", "Varian", "WARRIOR", 10, 0.2),
+                cast("Anduin", "PRIEST", "Jaina", "MAGE", 10, 0.6),
+                cast("Thrall", "SHAMAN", "Valeera", "ROGUE", 10, 0.85),
+                cast("Malfurion", "DRUID", "Rexxar", "HUNTER", 2, 1),
+            }
+            sample[4].done = math.huge -- shows "done" for the whole preview
+            M.Refresh()
+            timer = C_Timer.NewTimer(30, function()
+                timer = nil
+                stop()
+                FF.print("Resurrect preview cleared.")
+            end)
+            FF.print("Resurrect preview for 30s, press Preview again to hide.")
         end
     end
 

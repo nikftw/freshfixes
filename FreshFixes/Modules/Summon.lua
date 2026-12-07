@@ -1,4 +1,5 @@
 local _, FF = ...
+local M = FF.Module("Summon")
 
 -- Warlock helper: announce Ritual of Summoning to the group (and optionally
 -- whisper the target), plus a queue of group members who typed "123" /
@@ -38,6 +39,7 @@ FF.Init("Summon", function()
 
     local queue = {} -- [key] = { name, time (first asked), seen (last asked) }
     local win
+    local previewRows -- sample rows while the settings Preview is on
 
     local function myZone()
         local z = GetRealZoneText()
@@ -68,6 +70,11 @@ FF.Init("Summon", function()
     end
 
     local function refresh()
+        if previewRows and win then
+            win:SetRows(previewRows)
+            win:Show()
+            return
+        end
         if not (isWarlock and db.queue) or not next(queue) then
             if win then
                 win:Hide()
@@ -242,6 +249,60 @@ FF.Init("Summon", function()
     listen()
     if isWarlock then
         FF.On("FF_ZONE", listen) -- re-check when entering / leaving raid instances
+    end
+
+    -- Settings Preview: the queue window filled with sample requests. Sample
+    -- rows live apart from the real queue; nothing is sent or summoned.
+    do
+        local timer
+        local function stop()
+            if timer then
+                timer:Cancel()
+                timer = nil
+            end
+            previewRows = nil
+            refresh()
+        end
+        function M.Preview()
+            if previewRows then
+                stop()
+                FF.print("Summon queue preview cleared.")
+                return
+            end
+            if not (isWarlock and db.queue) then
+                FF.print("Turn on \"Show the summon request queue\" first (warlocks only), then press Preview.")
+                return
+            end
+            if not win then
+                win = FF.ListWindow("Summon", "Summon queue", db.width, 20)
+                win:SetTitleShown(db.showTitle)
+            end
+            local here = "|cff00ff00here|r"
+            local sample = {
+                { "Thrall", "SHAMAN", "Orgrimmar" }, { "Jaina", "MAGE", "Theramore Isle" },
+                { "Tirion", "PALADIN", here }, { "Rexxar", "HUNTER", "Feralas" }, { "Valeera", "ROGUE", "?" },
+            }
+            previewRows = {}
+            for _, e in ipairs(sample) do
+                local name, zone = e[1], e[3]
+                previewRows[#previewRows + 1] = {
+                    text = FF.ClassColor(e[2], name),
+                    right = zone,
+                    tooltip = name .. "\n" .. (zone == "?" and "Zone unknown" or zone == here and "In your zone" or zone)
+                        .. "\nClick to remove",
+                    onClick = function()
+                        FF.print("Preview: this would remove " .. name .. " from the summon queue.")
+                    end,
+                }
+            end
+            refresh()
+            timer = C_Timer.NewTimer(30, function()
+                timer = nil
+                stop()
+                FF.print("Summon queue preview cleared.")
+            end)
+            FF.print("Summon queue preview for 30s, press Preview again to hide.")
+        end
     end
 
     FF.Settings("Summon", function(L)
