@@ -1,7 +1,7 @@
 local _, FF = ...
 local M = FF.Module("Nicknames")
 
--- Guild nicknames. Officers (guild rank 0 or 1) keep one list and push it
+-- Guild nicknames. Officers (guild rank 0 or 1, or a rank named Officer) keep one list and push it
 -- to the guild when they want. Everyone else accepts that push and replaces
 -- their list with it.
 --   * Forever has no realms: a character is "First Surname", unique per
@@ -424,9 +424,13 @@ FF.Init("Nicknames", function()
     end
 
     ---------------------------------------------------------------------------
-    -- Who may push: guild rank 0 (GM) or 1 (officer). nil = rank unknown.
+    -- Who may push and ask for guild status: guild rank 0 (GM) or 1, or a rank
+    -- named Officer. nil = rank unknown.
     ---------------------------------------------------------------------------
-    local function officerRank(idx)
+    local function officerRank(idx, rankName)
+        if type(rankName) == "string" and rankName:lower():find("officer", 1, true) then
+            return true
+        end
         if type(idx) ~= "number" then
             return nil
         end
@@ -453,10 +457,11 @@ FF.Init("Nicknames", function()
     -- true / false, or nil when the sender isn't in our roster cache yet
     local function isOfficer(key)
         if key == me() then
-            return officerRank(select(3, GetGuildInfo("player"))) == true
+            local _, rankName, rankIndex = GetGuildInfo("player")
+            return officerRank(rankIndex, rankName) == true
         end
         local r = key and member(key)
-        return officerRank(r and r.rankIndex)
+        return officerRank(r and r.rankIndex, r and r.rank)
     end
 
     ---------------------------------------------------------------------------
@@ -550,6 +555,10 @@ FF.Init("Nicknames", function()
             FF.print("You're not in a guild")
             return
         end
+        if not isOfficer(me()) then
+            FF.print("Only officers can check guild nickname status")
+            return
+        end
         if preview then
             stopPreview(true)
         end
@@ -619,12 +628,26 @@ FF.Init("Nicknames", function()
             return -- our own push echoes back
         end
         if payload == "G" then
-            if channel == "GUILD" then
-                C_Timer.After(math.random() * 3, function() -- spread the replies
-                    local r = myReply()
-                    FF.Send("K", ("R%d:%d:%s"):format(r.stamp, r.count, r.hash), "GUILD")
-                end)
+            if channel ~= "GUILD" then
+                return
             end
+            -- answer officers only
+            local key = nameKey(display)
+            local function answer(retry)
+                local ok = isOfficer(key)
+                if ok == nil and retry then
+                    FF.RequestGuildRoster(true) -- asker not in our roster yet
+                    C_Timer.After(4, function()
+                        answer(false)
+                    end)
+                elseif ok then
+                    C_Timer.After(math.random() * 3, function() -- spread the replies
+                        local r = myReply()
+                        FF.Send("K", ("R%d:%d:%s"):format(r.stamp, r.count, r.hash), "GUILD")
+                    end)
+                end
+            end
+            answer(true)
             return
         end
         local stamp, count, hash = payload:match("^R(%d+):(%d+):(%x+)$")
@@ -759,11 +782,14 @@ FF.Init("Nicknames", function()
         L:Toggle("WeakAuras names", db, "weakauras", { dep = has("WeakAuras"), tip = "Reload to apply." })
 
         L:Header("Nickname list")
-        L:Buttons({
+        local buttons = {
             { "Edit list", function() FF.Run("nick edit") end, "Nick: First Surname, Alt, BattleTag#1234 - one line per player" },
-            { "Push to guild", function() FF.Run("nick push") end, "Officers only." },
-            { "Guild status", function() FF.Run("nick guild") end, "Which online guild members have nicknames on, and whether their list matches the newest officer push" },
-        })
+        }
+        if IsInGuild() and isOfficer(me()) then -- officers of your current guild only
+            buttons[2] = { "Push to guild", function() FF.Run("nick push") end, "Sends your list to everyone in the guild" }
+            buttons[3] = { "Guild status", function() FF.Run("nick guild") end, "Which online guild members have nicknames on, and whether their list matches the newest officer push" }
+        end
+        L:Buttons(buttons)
     end)
 
     FF.Command("nick", function(rest)
@@ -804,8 +830,8 @@ FF.Init("Nicknames", function()
         else
             print("  /ff nick edit - edit the list (Nick: First Surname, Alt, BattleTag#1234)")
             print("  /ff nick set First Surname = Nick")
-            print("  /ff nick push - officers only (guild rank 0 or 1)")
-            print("  /ff nick guild - which online guild members have nicknames on and an up-to-date list")
+            print("  /ff nick push - officers only")
+            print("  /ff nick guild - officers only: which online guild members have nicknames on and an up-to-date list")
         end
     end, "nicknames (/ff nick help)")
 end)
