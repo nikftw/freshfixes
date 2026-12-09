@@ -1598,8 +1598,17 @@ FF.Init("Blessings", function()
         local f = (C_Spell and C_Spell.IsSpellInRange) or IsSpellInRange
         if not f then return true end
         local ok, r = pcall(f, spell, unit)
-        if not ok or not readable(r) or r == nil then return true end
-        return r == true or r == 1
+        if ok and r ~= nil then
+            if not readable(r) then return true end -- secret: can't tell
+            return r == true or r == 1
+        end
+        -- No answer (offline, or too far away to see): use the group range check
+        if UnitIsUnit(unit, "player") then return true end
+        local ok2, inRange, checked = pcall(UnitInRange, unit)
+        if ok2 and readable(inRange) and readable(checked) and checked then
+            return inRange and true or false
+        end
+        return false
     end
 
     local function remScore(rem)
