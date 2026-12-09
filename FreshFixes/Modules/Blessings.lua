@@ -2646,6 +2646,20 @@ FF.Init("Blessings", function()
             for i = 1, 5 do try(_G["CompactRaidGroup" .. g .. "Member" .. i]) end
         end
         for i = 1, 5 do try(_G["CompactPartyFrameMember" .. i]) end
+        -- Secure group headers: every unit button they made
+        local function header(h)
+            if h and h.GetChildren then
+                for _, child in ipairs({ h:GetChildren() }) do try(child) end
+            end
+        end
+        -- EllesmereUI raid / party frames
+        for g = 1, 8 do header(_G["ERFGroupHeader" .. g]) end
+        header(_G.ERFFlatHeader)
+        header(_G.ERFPartyHeader)
+        try(_G.ERFPartySelfButton)
+        -- Grid2
+        for i = 1, 16 do header(_G["Grid2LayoutHeader" .. i]) end
+        -- ElvUI (oUF keeps a list of every frame it made)
         local ouf = _G.ElvUF
         if type(ouf) == "table" and type(ouf.objects) == "table" then
             for _, f in ipairs(ouf.objects) do
