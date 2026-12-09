@@ -364,7 +364,7 @@ FF.Init("DebuffTracker", function()
         win:SetClampedToScreen(true)
         win:SetMovable(true)
         win:EnableMouse(false)
-        FF.RestorePosition(win, "DebuffTracker", "CENTER", UIParent, "CENTER", 0, -120)
+        FF.RestorePosition(win, "DebuffTracker", "CENTER", UIParent, "CENTER", 50, -120)
 
         win.title = CreateFrame("Frame", nil, win)
         win.title:SetPoint("BOTTOMLEFT", win, "TOPLEFT", 0, 2)

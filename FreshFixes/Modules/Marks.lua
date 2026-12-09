@@ -1,4 +1,4 @@
-local addonName, FF = ...
+local _, FF = ...
 local M = FF.Module("Marks")
 
 -- Marker wheels (built in from EasyMarks Forever): a ring of the eight raid
@@ -20,7 +20,8 @@ _G["BINDING_NAME_CLICK FreshFixesMarksWorldToggle:LeftButton"] = "Marker wheel: 
 FF.Init("Marks", function()
     local db = FF.DB("marks", { interval = 0.35, scale = 1, timeout = 5 })
 
-    local RING = "Interface\\AddOns\\" .. addonName .. "\\Media\\marks_ring"
+    -- Every texture is the game's own: marker icons, portrait mask, ring
+    local RING = "Interface\\Common\\RingBorder"
     -- World-marker IDs differ from the matching unit-marker artwork IDs.
     local WORLD_MARKER_IDS = { 5, 6, 3, 2, 7, 1, 4, 8 }
 
@@ -337,7 +338,7 @@ FF.Init("Marks", function()
                 if isWorld then wheel.clearIcon = image else wheel.portrait = image end
                 local rim = button:CreateTexture(nil, "OVERLAY")
                 rim:SetPoint("CENTER", button, "CENTER", 0, 0)
-                rim:SetSize(76, 76)
+                rim:SetSize(72, 72)
                 rim:SetTexture(RING)
             end
             button:SetScript("OnEnter", function(self)

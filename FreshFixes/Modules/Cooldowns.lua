@@ -920,6 +920,8 @@ FF.Init("Cooldowns", function()
         end
         if not win then
             win = FF.ListWindow("Cooldowns", "Raid Cooldowns", db.width, db.perColumn * db.columns)
+            -- default: snug in the top-left corner of the screen
+            FF.RestorePosition(win, "Cooldowns", "TOPLEFT", UIParent, "TOPLEFT", 6, -6)
             win.iconFull = true -- spell icon fills the row
             win.dragRows = true -- when unlocked, drag by any row
             win:SetTitleShown(db.showTitle)

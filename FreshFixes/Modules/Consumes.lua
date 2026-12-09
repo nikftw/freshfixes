@@ -18,7 +18,10 @@ FF.Init("Consumes", function()
         barSize = 36, barSeconds = 30, barLabel = false,
         barSpacing = 0, barActive = "hide", barMode = "always", barBorder = 0, barLocked = true,
     })
-    db.specs = db.specs or {} -- [class] = spec key, or "auto" (talents)
+    db.specs = db.specs or {} -- [class] = spec key, or "auto" (older: one choice per class)
+    -- [character] = spec key, read from the talent tree with the most points
+    -- the first time the talents can be read; "auto" = read it again
+    db.charSpecs = db.charSpecs or {}
     -- Your own lists, made when you edit a template in settings:
     -- [class][spec key] = { { t = line type, items = { itemID, ... }, buffs = { spellID or "name", ... } }, ... }
     db.lists = db.lists or {}
@@ -457,6 +460,13 @@ FF.Init("Consumes", function()
                 best, tab = pts, t
             end
         end
+        if tab == 0 then -- points not readable: the client's own pick, if any
+            local S = C_SpecializationInfo
+            local ok, idx = pcall(S and S.GetSpecialization or GetSpecialization)
+            if ok and readable(idx) and type(idx) == "number" and idx >= 1 and idx <= 3 then
+                tab = idx
+            end
+        end
         return tab
     end
 
@@ -476,22 +486,62 @@ FF.Init("Consumes", function()
         end
     end
 
+    local charKey = FF.UnitKey("player") or UnitName("player") or "?"
+    -- A per-class choice made before specs were per character carries over
+    if db.charSpecs[charKey] == nil and db.specs[myClass] and db.specs[myClass] ~= "auto" then
+        db.charSpecs[charKey] = db.specs[myClass]
+    end
+
+    local function specByKey(key)
+        for _, p in ipairs(SPECS[myClass] or {}) do
+            if p.key == key then
+                return p
+            end
+        end
+    end
+
     local function currentSpec()
         local list = SPECS[myClass]
         if not list then
             return GENERIC
         end
-        local key = db.specs[myClass]
-        if key and key ~= "auto" then
-            for _, p in ipairs(list) do
-                if p.key == key then
-                    return p
-                end
-            end
-        end
-        return detectSpec() or list[1]
+        return specByKey(db.charSpecs[charKey]) or detectSpec() or list[1]
     end
     M.CurrentSpec = currentSpec
+
+    -- Once per character: store the spec as soon as the talents can be read
+    -- (they aren't at the first moments after login)
+    local detectWatch
+    local function detectOnce()
+        local key = db.charSpecs[charKey]
+        if not SPECS[myClass] or (key ~= nil and key ~= "auto") then
+            return true
+        end
+        local p = detectSpec()
+        if not p then
+            return false
+        end
+        db.charSpecs[charKey] = p.key
+        if detectWatch then
+            detectWatch:UnregisterAllEvents()
+        end
+        if M.RedrawBar then
+            M.RedrawBar()
+        end
+        FF.RebuildSettings("Consumes")
+        return true
+    end
+    M.DetectSpec = detectOnce
+    if not detectOnce() then
+        detectWatch = CreateFrame("Frame")
+        for _, e in ipairs({ "PLAYER_TALENT_UPDATE", "CHARACTER_POINTS_CHANGED", "SPELLS_CHANGED", "PLAYER_ENTERING_WORLD" }) do
+            pcall(detectWatch.RegisterEvent, detectWatch, e)
+        end
+        detectWatch:SetScript("OnEvent", detectOnce)
+        for i = 1, 6 do
+            C_Timer.After(i * 5, detectOnce)
+        end
+    end
 
     local function itemCount(id)
         local n = C_Item.GetItemCount(id, false, false, false, false)
@@ -1554,8 +1604,7 @@ FF.Init("Consumes", function()
     end
 
     local function specOptions()
-        local auto = detectSpec()
-        local opts = { { "auto", "Auto (talents): " .. (auto and auto.name or "?") } }
+        local opts = { { "auto", "Read from my talents" } }
         for _, p in ipairs(SPECS[myClass] or {}) do
             opts[#opts + 1] = { p.key, p.name .. " - " .. p.role .. (userList(p) and "  (edited)" or "") }
         end
@@ -1581,13 +1630,16 @@ FF.Init("Consumes", function()
         L:Header("Your consumables")
         L:Desc("Pick the spec you play: its suggested list (the template) appears below. Edit it freely - remove lines, add lines, or change which consumables a line accepts. Edits are saved as your own list for this class and spec; the template stays as it is.")
         if SPECS[myClass] then
-            if not db.specs[myClass] then
-                db.specs[myClass] = "auto"
+            if not db.charSpecs[charKey] then
+                db.charSpecs[charKey] = "auto"
             end
-            L:Select("Consumes for", db.specs, myClass, specOptions, {
+            L:Select("Consumes for", db.charSpecs, charKey, specOptions, {
                 width = 220,
-                tip = "Which list to check. Auto uses the talent tree you have the most points in (feral druids: tank in bear form or with the tank role)",
+                tip = "Set from the talent tree you have the most points in the first time this character logs in."
+                    .. " Pick another spec here, or \"Read from my talents\" to check again (feral druids: tank in"
+                    .. " bear form or with the tank role).",
                 onChange = function()
+                    detectOnce()
                     M.RedrawBar()
                     FF.RebuildSettings("Consumes")
                 end })
