@@ -12,7 +12,7 @@ FF.Init("Consumes", function()
     local readable = FF.readable
     local db = FF.DB("consumes", {
         bar = true,
-        onReadyCheck = true, onRaidZone = true, raidTimer = false, raidInterval = 120, barTips = false,
+        barTips = false,
         minMinutes = 5, minDurability = 30,
         raidWarning = false, sound = false, soundKit = "RAID_WARNING",
         barSize = 36, barSeconds = 30, barLabel = false,
@@ -1103,12 +1103,6 @@ FF.Init("Consumes", function()
         end
     end)
 
-    FF.On("READY_CHECK", function()
-        if not db.onReadyCheck then
-            return
-        end
-        report(false)
-    end)
     FF.On("READY_CHECK_FINISHED", function()
         if db.barMode ~= "always" then
             C_Timer.After(db.barSeconds, hideBar)
@@ -1188,38 +1182,6 @@ FF.Init("Consumes", function()
         end
     end)
 
-    -- Every N seconds while inside a raid instance and out of combat
-    local raidTicker
-    local function raidTimer()
-        if raidTicker then
-            raidTicker:Cancel()
-            raidTicker = nil
-        end
-        if db.raidTimer and FF.InRaidInstance() then
-            raidTicker = C_Timer.NewTicker(db.raidInterval, function()
-                if not InCombatLockdown() then
-                    check(false)
-                    if db.barMode ~= "always" then
-                        C_Timer.After(db.barSeconds, hideBar)
-                    end
-                end
-            end)
-        end
-    end
-    M.RaidTimer = raidTimer
-    FF.On("FF_ZONE", raidTimer)
-
-    FF.On("FF_ZONE", function()
-        if not db.onRaidZone then
-            return
-        end
-        if FF.InRaidInstance() then
-            C_Timer.After(6, function()
-                check(false)
-                C_Timer.After(db.barSeconds, hideBar)
-            end)
-        end
-    end)
 
     ---------------------------------------------------------------------------
     -- Preview (settings page button): the click bar, the missing alert and the
@@ -1569,7 +1531,7 @@ FF.Init("Consumes", function()
                 local y = -26 - (j - 1) * 20
                 local text = FF.Text(box)
                 text:SetPoint("TOPLEFT", 12, y - 2)
-                text:SetPoint("RIGHT", box, "RIGHT", -28, 0)
+                text:SetPoint("RIGHT", box, "RIGHT", -84, 0)
                 text:SetJustifyH("LEFT")
                 text:SetWordWrap(false)
                 if e.item then
@@ -1603,6 +1565,35 @@ FF.Init("Consumes", function()
                 end)
                 rm:SetSize(18, 18)
                 rm:SetPoint("TOPRIGHT", -3, y + 1)
+                -- move this consumable up or down inside the line (the bar
+                -- offers the first one you carry); items and buffs each keep
+                -- their own order
+                local group = e.item and "items" or "buffs"
+                local value = e.item or e.buff
+                local function shift(by)
+                    local line = editList(spec)[i]
+                    local arr = line[group] or {}
+                    for k, v in ipairs(arr) do
+                        if v == value then
+                            if arr[k + by] ~= nil then
+                                arr[k], arr[k + by] = arr[k + by], arr[k]
+                                listChanged()
+                            end
+                            return
+                        end
+                    end
+                end
+                local own = l[group] or {}
+                local pos
+                for k, v in ipairs(own) do
+                    if v == value then pos = k break end
+                end
+                local dn = FF.UI.Button(box, "Dn", 26, 16, function() shift(1) end, "Move down in this line")
+                dn:SetPoint("TOPRIGHT", rm, "TOPLEFT", -4, -1)
+                local upb = FF.UI.Button(box, "Up", 26, 16, function() shift(-1) end, "Move up in this line")
+                upb:SetPoint("TOPRIGHT", dn, "TOPLEFT", -2, 0)
+                if not (pos and own[pos + 1] ~= nil) then dn:Hide() end
+                if not (pos and pos > 1) then upb:Hide() end
             end
         end)
     end
@@ -1719,14 +1710,8 @@ FF.Init("Consumes", function()
             { "List my buffs + IDs", function() FF.Run("cons buffs") end, "Prints every buff you have now with its spell ID" },
         })
 
-        L:Header("When to check")
-        L:Desc("Checks cover every line of your list, plus a healthstone when a warlock is in the group, missing raid buffs someone in the group can cast (Intellect, Stamina, Mark of the Wild, Battle Shout) and durability.")
-        L:Toggle("On ready check", db, "onReadyCheck")
-        L:Toggle("When entering a raid", db, "onRaidZone")
-        L:Toggle("In a raid, out of combat", db, "raidTimer", { onChange = function() M.RaidTimer() end })
-        L:Slider("Check every", db, "raidInterval", 30, 300, 30, { dep = function() return db.raidTimer end, indent = 12,
-            onChange = function() M.RaidTimer() end,
-            fmt = function(v) return v < 60 and (v .. " s") or (v % 60 == 0 and (v / 60 .. " min") or ("%d min %d s"):format(v / 60, v % 60)) end })
+        L:Header("What a check reports")
+        L:Desc("A check runs when someone clicks Raid check (or Check now): every line of your list, plus a healthstone when a warlock is in the group, missing raid buffs someone in the group can cast (Intellect, Stamina, Mark of the Wild, Battle Shout) and durability.")
         L:Slider("Buff counts as expiring under", db, "minMinutes", 0, 30, 1, { fmt = function(v) return v .. " min" end })
         L:Slider("Low durability below", db, "minDurability", 5, 90, 5, { fmt = function(v) return v .. "%" end })
         L:Buttons({ { "Check now", function() FF.Run("cons") end } })
