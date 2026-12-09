@@ -1,5 +1,6 @@
 local _, FF = ...
 local M = FF.Module("Blessings")
+M.blessDur = {} -- [aura spell ID] = duration, from the last readable aura
 
 -- Paladin blessings, PallyPower-compatible.
 -- Assignment traffic uses PallyPower's own prefix and message formats, matched
@@ -1546,16 +1547,23 @@ FF.Init("Blessings", function()
         local names = blessNames(b)
         local now = GetTime()
         local hidden, found, best, id
+        local seen = 0
         for i = 1, 40 do
             local ok, a = pcall(C_UnitAuras.GetAuraDataByIndex, unit, i, "HELPFUL")
             if not ok or not readable(a) then hidden = true break end
             if type(a) ~= "table" then break end
+            seen = seen + 1
             local n = a.name
             if not readable(n) then
                 hidden = true
             elseif names[n] then
                 found = true
                 if readable(a.auraInstanceID) then id = a.auraInstanceID end
+                -- remembered so a blessing cast while auras are hidden gets a timer
+                local sid, dur = a.spellId, a.duration
+                if readable(sid) and readable(dur) and type(dur) == "number" and dur > 0 then
+                    M.blessDur[sid] = dur
+                end
                 local exp = a.expirationTime
                 if readable(exp) and type(exp) == "number" and exp > 0 then
                     local rem = exp - now
@@ -1563,10 +1571,12 @@ FF.Init("Blessings", function()
                 end
             end
         end
-        if not hidden and InCombatLockdown() then
-            hidden = true -- an empty list can be the client hiding them
+        -- An empty list can be the client hiding them; a readable list with
+        -- auras on it but not this blessing means it's really gone.
+        if not hidden and seen == 0 and InCombatLockdown() then
+            hidden = true
         end
-        if not hidden and C_RestrictedActions and C_RestrictedActions.IsAddOnRestrictionActive and Enum.AddOnRestrictionType then
+        if not hidden and seen == 0 and C_RestrictedActions and C_RestrictedActions.IsAddOnRestrictionActive and Enum.AddOnRestrictionType then
             for _, t in ipairs({ Enum.AddOnRestrictionType.Combat, Enum.AddOnRestrictionType.Encounter }) do
                 local ok, on = pcall(C_RestrictedActions.IsAddOnRestrictionActive, t)
                 if ok and readable(on) and on then hidden = true end
@@ -2089,7 +2099,7 @@ FF.Init("Blessings", function()
                 setNormal(me, pb.class, pb.tname, 0)
             end
         end)
-        pb:SetScript("PostClick", function() refreshHelper() end)
+        pb:SetScript("PostClick", function(self) M.NoteClick(self) refreshHelper() end)
         pb:SetScript("OnEnter", function(self)
             if not db.helperTips or not (pb.tname and pb.class) then return end
             local own = getNormal(me, pb.class, pb.tname)
@@ -2144,7 +2154,7 @@ FF.Init("Blessings", function()
         auto:SetScript("PreClick", function(self)
             if not InCombatLockdown() then applyQueue(self, buildQueue(nil)) end
         end)
-        auto:SetScript("PostClick", function() refreshHelper() end)
+        auto:SetScript("PostClick", function(self) M.NoteClick(self) refreshHelper() end)
         auto:SetScript("OnEnter", function(self)
             if not db.helperTips then return end
             FF.Tip(self,
@@ -2210,7 +2220,7 @@ FF.Init("Blessings", function()
             b:SetScript("OnEnter", function(self)
                 if self.pop:IsShown() then paintPop(self.pop) end
             end)
-            b:SetScript("PostClick", function() refreshHelper() end)
+            b:SetScript("PostClick", function(self) M.NoteClick(self) refreshHelper() end)
             SecureHandlerWrapScript(b, "OnClick", helper.hdr, QUEUE_SNIPPET)
             SecureHandlerWrapScript(b, "OnEnter", helper.hdr, POP_ENTER)
             -- Shift-drag cells so a normal click still casts.
@@ -3120,9 +3130,67 @@ FF.Init("Blessings", function()
                 end
             end
         end
+        local added = readable(info) and type(info) == "table" and info.addedAuras
+        local mc = added and readable(added) and auraMemo[memoKey(unit)]
+        if mc then
+            for _, a in ipairs(added) do
+                local aid = readable(a) and type(a) == "table" and a.auraInstanceID
+                if aid and readable(aid) then
+                    for _, e in pairs(mc) do
+                        if e.wantId then e.id, e.wantId = aid, nil break end
+                    end
+                end
+            end
+        end
         if auraPending then return end
         auraPending = true
         C_Timer.After(0.2, flushAura)
+    end
+    -- A blessing cast from the helper while aura data is hidden (combat):
+    -- remember it on the target (Greater: their whole class) so it shows as
+    -- up, with a timer when its duration is known. The next UNIT_AURA gives
+    -- it the aura instance, so its removal turns it red again.
+    do
+        local click -- { unit, t } of the last helper button click
+        function M.NoteClick(btn)
+            local u = btn:GetAttribute("unit")
+            click = type(u) == "string" and { unit = u, t = GetTime() } or nil
+        end
+        local byId
+        FF.On("UNIT_SPELLCAST_SUCCEEDED", function(_, unit, _, spellID)
+            if unit ~= "player" or not click or GetTime() - click.t > 2 then return end
+            if not readable(spellID) then return end
+            if not byId then
+                byId = {}
+                for b = 1, 7 do
+                    for _, id in ipairs(RANKS[b] or {}) do byId[id] = { b = b } end
+                    for _, id in ipairs(GREATER[b] or {}) do byId[id] = { b = b, greater = true } end
+                end
+            end
+            local hit = byId[spellID]
+            if not hit then return end
+            local target = click.unit
+            click = nil
+            local units = { target }
+            if hit.greater then
+                local c = CLASSID[unitClass(target) or ""]
+                if c then
+                    units = {}
+                    for _, m in ipairs(classMembers(c)) do units[#units + 1] = m.unit end
+                end
+            end
+            local dur = M.blessDur[spellID]
+            local now = GetTime()
+            for _, u in ipairs(units) do
+                local key = memoKey(u)
+                local m = auraMemo[key] or {}
+                auraMemo[key] = m
+                local old = m[hit.b]
+                m[hit.b] = { exp = dur and now + dur or false, id = old and not old.lost and old.id or nil,
+                    wantId = u == target or nil }
+            end
+            refreshHelper()
+        end)
     end
     local wasInGroup = false
     local function onRoster()
