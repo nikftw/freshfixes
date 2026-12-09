@@ -1083,8 +1083,16 @@ function Layout:Buttons(buttons, o)
     o = o or {}
     local y = self:Take(30)
     local x = 12
-    for _, b in ipairs(buttons) do
-        local w = math.max(80, #b[1] * 7 + 20)
+    -- a row that would run past the card shrinks its buttons to fit
+    local widths, total = {}, 0
+    for i, b in ipairs(buttons) do
+        widths[i] = math.max(80, #b[1] * 7 + 20)
+        total = total + widths[i] + (i > 1 and 6 or 0)
+    end
+    local room = (self.width or 0) - 24
+    local scale = (room > 0 and total > room) and (room - 6 * (#buttons - 1)) / (total - 6 * (#buttons - 1)) or 1
+    for i, b in ipairs(buttons) do
+        local w = math.max(40, math.floor(widths[i] * scale))
         local btn = UI.Button(self.parent, b[1], w, 22, b[2], b[3])
         btn:SetPoint("TOPLEFT", x, y - 4)
         x = x + w + 6

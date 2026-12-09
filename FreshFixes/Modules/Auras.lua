@@ -34,12 +34,13 @@ FF.Init("Auras", function()
         width = 320,
     })
     db.triggers = db.triggers or {}
-    -- Alerts moved to about 3/4 up the screen: once, a later drag sticks
-    if not db.posSeed then
+    -- Alerts start a fifth of the way down the screen: once, a later drag sticks
+    if not db.posSeed2 then
         if FF.core and FF.core.pos then
             FF.core.pos.AuraAlerts = nil
         end
         db.posSeed = true
+        db.posSeed2 = true
     end
 
     local MAX_TRIGGERS, MAX_SPELLS, MAX_NAMES = 50, 20, 10
@@ -760,7 +761,7 @@ FF.Init("Auras", function()
             anchor:SetMovable(true)
             anchor:SetFrameStrata("HIGH")
             -- about three quarters of the way up the screen, centred
-            FF.RestorePosition(anchor, "AuraAlerts", "CENTER", UIParent, "TOP", 0, -math.floor(UIParent:GetHeight() / 4))
+            FF.RestorePosition(anchor, "AuraAlerts", "TOP", UIParent, "TOP", 0, -math.floor(UIParent:GetHeight() / 5))
             anchor.bg = anchor:CreateTexture(nil, "BACKGROUND")
             anchor.bg:SetAllPoints()
             anchor.bg:SetColorTexture(C.accent[1], C.accent[2], C.accent[3], 0.2)
@@ -825,19 +826,24 @@ FF.Init("Auras", function()
                 p.bar:SetValue(1)
                 p.bar:SetPoint("BOTTOMLEFT", left, leftPoint == "RIGHT" and "BOTTOMRIGHT" or "BOTTOMLEFT", leftX, 0)
                 p.bar:SetPoint("BOTTOMRIGHT", f, "BOTTOMRIGHT")
-                p.bar:SetHeight(t.warn and math.max(4, size * 0.25) or size * 0.6)
+                p.bar:SetHeight(t.warn and math.max(10, size * 0.4) or size * 0.6)
                 local bg = p.bar:CreateTexture(nil, "BACKGROUND")
                 bg:SetAllPoints()
                 bg:SetColorTexture(0, 0, 0, 0.55)
+                -- seconds left, at the bar's right end
+                p.timer = p.bar:CreateFontString(nil, "OVERLAY")
+                P.Font(p.timer, math.max(10, p.bar:GetHeight() * 0.9))
+                p.timer:SetPoint("RIGHT", p.bar, "RIGHT", -3, 0)
+                p.timer:SetJustifyH("RIGHT")
             end
             if t.warn then
                 p.text = f:CreateFontString(nil, "OVERLAY")
                 P.Font(p.text, math.max(11, size * 0.55))
                 p.text:SetJustifyH("LEFT")
                 p.text:SetWordWrap(false)
-                local y = p.bar and size * 0.14 or 0
+                local y = p.bar and size * 0.22 or 0
                 p.text:SetPoint("LEFT", left, leftPoint, leftX, y)
-                if p.timer then
+                if p.timer and not p.bar then
                     p.text:SetPoint("RIGHT", p.timer, "LEFT", -4, y)
                 else
                     p.text:SetPoint("RIGHT", f, "RIGHT", 0, y)
@@ -868,19 +874,31 @@ FF.Init("Auras", function()
             return r
         end
 
-        function P.Layout()
+        -- Showing alerts stack down from the anchor in list order, so the first
+        -- one always sits on the anchor; rows with nothing up take no space
+        function P.Reflow()
             local a = P.Anchor()
             local size, y = P.Size(), 0
+            for _, t in ipairs(db.triggers) do
+                local r = rows[t.id]
+                if r and r:IsShown() then
+                    r:ClearAllPoints()
+                    r:SetPoint("TOP", a, "TOP", 0, -y)
+                    if r.parts:IsShown() or (r.live or 0) > 0 then
+                        y = y + size + 6
+                    end
+                end
+            end
+        end
+
+        function P.Layout()
+            local a = P.Anchor()
             local keep = {}
             for _, t in ipairs(db.triggers) do
                 local r = P.Row(t)
                 keep[t.id] = true
-                r:ClearAllPoints()
-                r:SetPoint("TOP", a, "TOP", 0, -y)
-                r:SetShown(t.on)
-                if t.on then
-                    y = y + size + 6
-                end
+                -- triggers that draw nothing on screen (list / raid frames only) get no row
+                r:SetShown(t.on and (t.warn or t.icon or t.count ~= "off") and true or false)
             end
             for id, r in pairs(rows) do
                 if not keep[id] then
@@ -888,7 +906,9 @@ FF.Init("Auras", function()
                     rows[id] = nil
                 end
             end
-            a:SetSize(P.Width(), math.max(size, y - 6))
+            -- one row tall, so keeping it on screen never pushes it up
+            a:SetSize(P.Width(), P.Size())
+            P.Reflow()
         end
 
         function P.ApplyLock()
@@ -970,6 +990,7 @@ FF.Init("Auras", function()
                     if r.p.anim then
                         r.p.anim:Stop()
                     end
+                    P.Reflow()
                 end
                 return
             end
@@ -987,6 +1008,7 @@ FF.Init("Auras", function()
                 if p.anim then
                     p.anim:Play()
                 end
+                P.Reflow()
             end
             drawTimer(r, GetTime())
         end
@@ -1321,6 +1343,17 @@ FF.Init("Auras", function()
                 pcall(f.SetDurationBar, f, p.bar, dir and { direction = dir } or {})
             end
             pcall(f.EnableMouse, f, false)
+            -- the client shows / hides its slot; count them so alerts reflow
+            local function changed(on)
+                row.live = math.max(0, (row.live or 0) + (on and 1 or -1))
+                P.Reflow()
+            end
+            pcall(f.HookScript, f, "OnShow", function() changed(true) end)
+            pcall(f.HookScript, f, "OnHide", function() changed(false) end)
+            local ok, shown = pcall(f.IsShown, f)
+            if ok and shown == true then
+                row.live = (row.live or 0) + 1
+            end
         end
 
         local function slot(t, unit, row)
@@ -2034,22 +2067,22 @@ FF.Init("Auras", function()
         local PRESET_SOURCE = "Fresh Fixes raid pack"
         local function you(id, name, spells, text, more)
             local t = { id = id, name = name, spells = spells, match = "spell", kind = "debuff", unit = "me",
-                enc = true, warn = true, text = text, count = "text", sound = "RAID_WARNING", icon = true,
+                enc = true, warn = true, text = text, count = "bar", sound = "RAID_WARNING", icon = true,
                 list = false, rw = false, frame = false }
             for k, v in pairs(more or {}) do t[k] = v end
             return t
         end
         local function anyone(id, name, spells, text, more)
             local t = { id = id, name = name, spells = spells, match = "spell", kind = "debuff", unit = "raid",
-                enc = true, warn = true, text = text, count = "off", sound = "none", icon = false,
+                enc = true, warn = true, text = text, count = "bar", sound = "none", icon = false,
                 list = true, rw = true, frame = true }
             for k, v in pairs(more or {}) do t[k] = v end
             return t
         end
-        local quiet = { warn = false } -- the "you" alert already covers your own screen
+        local quiet = { warn = false, count = "off" } -- the "you" alert already covers your own screen
         local function tank(id, name, spells, stacks)
             return you(id, name, spells, "SWAP",
-                { stacks = stacks, count = "off", sound = "ALARM_CLOCK_WARNING_3" })
+                { stacks = stacks, sound = "ALARM_CLOCK_WARNING_3" })
         end
         local PACKS = {
             {
@@ -2059,9 +2092,9 @@ FF.Init("Auras", function()
                     you("hsSoulRipMe", "Soul Rip (you)", { 1269555 }, "SPREAD 5"),
                     anyone("hsSoulRip", "Soul Rip", { 1269555 }, "%spell on %who", quiet),
                     -- Anara Chillwind
-                    you("hsLunarMe", "Lunar Mark (you)", { 1271351 }, "GO STAR SIDE", { count = "off" }),
+                    you("hsLunarMe", "Lunar Mark (you)", { 1271351 }, "GO STAR SIDE"),
                     anyone("hsLunar", "Lunar Mark", { 1271351 }, "%spell on %who", quiet),
-                    you("hsUmbralMe", "Umbral Mark (you)", { 1271352 }, "GO TO EDGE", { count = "off" }),
+                    you("hsUmbralMe", "Umbral Mark (you)", { 1271352 }, "GO TO EDGE"),
                     anyone("hsUmbral", "Umbral Mark", { 1271352 }, "%spell on %who", quiet),
                     -- Nythus the Dreambound
                     you("hsFireMe", "Lunar / Umbral Fire (you)", { 1270650, 1270651 }, "MOVE AWAY 20"),
@@ -2072,7 +2105,7 @@ FF.Init("Auras", function()
                     anyone("hsArrow", "Freezing Arrow", { 1288850 }, "%spell on %who", quiet),
                     -- Standing in it: stars, voids, ice, arrows, spores, pools, Hurricane, water
                     you("hsGround", "Bad ground (you)", { 1271414, 1294914, 1294444, 1272606, 1290054, 1269532,
-                        1289130, 1328846 }, "MOVE OUT", { count = "off" }),
+                        1289130, 1328846 }, "MOVE OUT"),
                     -- Council of Thorns
                     anyone("hsEnfeeble", "Enfeeble", { 1288558, 1290040 }, "DECURSE %who"),
                     anyone("hsRuination", "Ruination", { 1272973 }, "DECURSE %who"),
@@ -2092,17 +2125,22 @@ FF.Init("Auras", function()
                     tank("hsPierce", "Pierce Armor (tank)", { 1288908 }, 3),
                     -- The Wild King
                     tank("hsLacer", "Dire Laceration (tank)", { 1269603 }, 2),
-                    you("hsShroudMe", "Shrouding Bolt (you)", { 1269404 }, "ROTATE", { stacks = 2, count = "off" }),
+                    you("hsShroudMe", "Shrouding Bolt (you)", { 1269404 }, "ROTATE", { stacks = 2 }),
                     anyone("hsWeb", "Silken Tomb", { 1269632 }, "FREE %who"),
                     anyone("hsMalign", "Malignancy", { 1269624 }, "CURE %who", { rw = false }),
                     anyone("hsScreech", "Dreadful Screech", { 1269585 }, "DISPEL %who", { rw = false }),
                 },
             },
             {
-                title = "Barrow Deeps", tip = "Only Khalith's Fixate has a known spell ID so far",
+                title = "Barrow Deeps", tip = "Khalith's Fixate, plus any boss debuff on you and any dispellable debuff"
+                    .. " in the group (no other Barrow Deeps spell IDs are known yet; these two show in every raid)",
                 list = {
-                    you("bdFixateMe", "Fixate (you)", { 1330970 }, "KITE", { count = "off" }),
+                    you("bdFixateMe", "Fixate (you)", { 1330970 }, "KITE"),
                     anyone("bdFixate", "Fixate", { 1330970 }, "%spell on %who", quiet),
+                    -- No spell IDs needed: whatever the boss puts on you, and what can be cleansed
+                    you("bdBossMe", "Boss debuff (you)", {}, "%spell", { match = "boss", sound = "none" }),
+                    anyone("bdDispel", "Dispellable debuff", {}, "%spell on %who", { match = "dispel", warn = false,
+                        count = "off", rw = false }),
                 },
             },
         }
