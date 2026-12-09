@@ -131,7 +131,7 @@ FF.Init("DebuffTracker", function()
         locked = true,
         showDuration = true,
         goodTint = true, -- green over a full-strength debuff (off: its own colours)
-        iconSize = 28,
+        iconSize = 26,
         textSize = 12,
     })
     db.show = db.show or {}
