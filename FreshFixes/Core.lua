@@ -329,12 +329,18 @@ end, "list modules, or 'modules <name> on|off'")
 ---------------------------------------------------------------------------
 -- Boot
 ---------------------------------------------------------------------------
+-- Saved settings from before this format number are dropped and every
+-- module starts from its defaults. Raise it only when old saves must go.
+local SAVE_FORMAT = 1
+
 local function onLoaded(event, name)
     if name ~= ADDON then
         return
     end
     FF.Off(event, onLoaded)
-    FreshFixesDB = FreshFixesDB or {}
+    if type(FreshFixesDB) ~= "table" or FreshFixesDB.saveFormat ~= SAVE_FORMAT then
+        FreshFixesDB = { saveFormat = SAVE_FORMAT }
+    end
     FF.core = FF.DB("core")
     FF.core.modules = FF.core.modules or {}
 end

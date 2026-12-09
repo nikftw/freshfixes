@@ -12,7 +12,7 @@ local M = FF.Module("Profiles")
 -- The first profile is always "Default", and a character with none yet uses it.
 local KIND, SCHEMA = "PROFILE", 1
 local DEFAULT_NAME = "Default"
-local META = { profiles = true, profileOf = true, activeProfile = true, defaultProfile = true, pendingApply = true }
+local META = { saveFormat = true, profiles = true, profileOf = true, activeProfile = true, defaultProfile = true, pendingApply = true }
 local DATA = {
     nicknames = { map = true, names = true },
     -- Raid assignment state — kept across reload, not part of a settings profile
