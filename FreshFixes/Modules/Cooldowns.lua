@@ -1628,6 +1628,30 @@ FF.Init("Cooldowns", function()
         watchCasts()
     end
 
+    -- A pretend request from yourself for one of your own cooldowns, so you
+    -- can see the sound, frame highlight and warning
+    local function testRequest()
+        if not wantRequests() then
+            FF.print("Turn on the request highlight or warning first.")
+            return
+        end
+        local spell
+        for _, name in ipairs(order) do
+            if myRank(name) and not (db.off and db.off[name]) then
+                spell = name
+                break
+            end
+        end
+        spell = spell or order[1]
+        local key = FF.UnitKey("player") or "player"
+        FF.PlaySound(db.reqSound)
+        if db.reqHighlight then
+            M.Highlight("player", key, spell)
+        end
+        requestAlert(UnitName("player"), spell)
+        watchCasts()
+    end
+
     local function onWhisper(_, text, sender)
         onRequest(text, sender)
     end
@@ -1732,6 +1756,9 @@ FF.Init("Cooldowns", function()
         L:Slider("Warning icon size", db, "reqIconSize", 24, 96, 4, { dep = alert,
             tip = "Pixel size of the spell icon on the request popup" })
         L:Buttons({ { "Unlock / lock warning", toggleReqLock, "Shows the warning so you can drag it where you want it" } }, { dep = alert })
+        L:Buttons({ { "Test request", testRequest,
+            "A pretend request from you for one of your own cooldowns: sound, your raid frame highlighted and the warning" } },
+            { dep = function() return wantRequests() end })
         local req = function() return wantRequests() end
         L:Select("Request sound", db, "reqSound", FF.SoundChoices, { dep = req, width = 180 })
         L:Slider("Request duration (seconds)", db, "reqDuration", 3, 30, 1, { dep = req,
