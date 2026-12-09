@@ -73,6 +73,12 @@ FF.Init("Cooldowns", function()
         { "Fear Ward", 180, 6346 }, { "Shield Wall", 900, 871 }, { "Last Stand", 180, 12975 }, { "Retaliation", 900, 20230 },
         { "Recklessness", 1800, 1719 }, { "Challenging Shout", 600, 1161 }, { "Challenging Roar", 600, 5209 },
         { "Divine Shield", 300, 642 }, { "Ice Block", 300, 11958 }, { "Evocation", 480, 12051 },
+        -- Templar's Bulwark 900780: Forever paladin talent (Protection). Its
+        -- cooldown isn't on Wowhead; 5 min is a placeholder until a paladin's
+        -- own report (their client's real time) replaces it.
+        { "Templar's Bulwark", 300, 900780 },
+        -- Silence 15487 (Shadow talent, 45 s); Counterspell 2139 (every mage, 30 s)
+        { "Silence", 45, 15487 }, { "Counterspell", 30, 2139 },
         { "Tranquilizing Shot", 20, 19801 },
         -- Druid: Barkskin 22812 (1 min, every druid), Frenzied Regeneration
         -- 22842 (3 min, shown when their raid role is Tank)
@@ -128,6 +134,11 @@ FF.Init("Cooldowns", function()
             db.off[n] = nil
         end
         db.offSeed2 = true
+    end
+    -- Ice Block starts off (once; ticking it back on sticks)
+    if not db.iceSeed then
+        db.off["Ice Block"] = true
+        db.iceSeed = true
     end
     -- Tremor Totem starts off too (once; ticking it back on sticks)
     if not db.tremorSeed then
@@ -201,6 +212,9 @@ FF.Init("Cooldowns", function()
         ["Challenging Roar"] = { 5209 },
         ["Divine Shield"] = { 1020, 642 },
         ["Ice Block"] = { 11958 },
+        ["Templar's Bulwark"] = { 900780 },
+        ["Silence"] = { 15487 },
+        ["Counterspell"] = { 2139 },
         ["Evocation"] = { 12051 },
         ["Tranquilizing Shot"] = { 19801 },
         ["Barkskin"] = { 22812 },
@@ -232,6 +246,28 @@ FF.Init("Cooldowns", function()
     -- Spell ID (or name) to ask the client about one of my spells
     local function mySpell(name)
         return myRank(name) or name
+    end
+
+    -- Talents that shorten a tracked cooldown: rank spell IDs, highest rank
+    -- first, with seconds off (or, with pct, the share left). From the Forever
+    -- talent data; Improved Shield Wall checked on wowhead.com/forever.
+    local TALENT_CD = {
+        ["Blessing of Protection"] = { { 20175, -120 }, { 20174, -60 } }, -- Guardian's Favor
+        ["Divine Shield"] = { { 900751, -60 }, { 900750, -30 } }, -- Sacred Duty
+        ["Templar's Bulwark"] = { { 900751, -60 }, { 900750, -30 } }, -- Sacred Duty
+        ["Reincarnation"] = { { 16209, -1200 }, { 16184, -600 } }, -- Improved Reincarnation
+        ["Tranquility"] = { { 17124, 0.4, true }, { 17123, 0.7, true } }, -- Improved Tranquility
+        ["Grounding Totem"] = { { 16293, -2 }, { 16258, -1 } }, -- Guardian Totems
+        ["Shield Wall"] = { { 12803, -660 }, { 12312, -330 } }, -- Improved Shield Wall
+    }
+    -- My full cooldown for a spell, with my talents
+    local function myCd(name, base)
+        for _, r in ipairs(TALENT_CD[name] or {}) do
+            if knowsId(r[1]) then
+                return math.max(1, math.floor(r[3] and base * r[2] or base + r[2]))
+            end
+        end
+        return base
     end
 
     -- Do I have this spell? Any Forever rank; spells you added by name only
@@ -298,7 +334,7 @@ FF.Init("Cooldowns", function()
             return
         end
         local s = slot(key)
-        local m = members[s] or { spells = {}, total = {}, lastOn = {} }
+        local m = members[s] or { spells = {}, total = {}, lastOn = {}, cd = {} }
         m.key = key
         members[s] = m
         m.name = display:match("^[^%-]+")
@@ -311,8 +347,10 @@ FF.Init("Cooldowns", function()
         for spell, rem in pairs(spells) do
             if tracked[spell] then
                 m.spells[spell] = now + rem
-                -- bar length: the real cooldown when a sender's is longer than ours
-                m.total[spell] = math.max(tracked[spell], rem)
+                -- bar length: their full cooldown (talented, when they told us),
+                -- or the report's time when that's longer
+                local full = m.cd[spell] or tracked[spell]
+                m.total[spell] = rem > full and rem or full
                 if rem > 0 and lastOn and lastOn[spell] then
                     m.lastOn[spell] = lastOn[spell]
                 elseif rem <= 0 then
@@ -349,6 +387,12 @@ FF.Init("Cooldowns", function()
         local spells, list = mySpells()
         myKey = myKey or FF.UnitKey("player")
         if myKey and next(spells) then
+            local me = members[slot(myKey)]
+            if me then
+                for _, name in ipairs(list) do
+                    me.cd[name] = myCd(name, tracked[name]) ~= tracked[name] and myCd(name, tracked[name]) or nil
+                end
+            end
             record(myKey, FF.UnitIdentity("player"), spells, nil, "player")
         end
         local now, changed, parts = GetTime(), not onlyChanged, {}
@@ -362,6 +406,17 @@ FF.Init("Cooldowns", function()
         end
         if changed and #parts > 0 then
             FF.Send("D", "H" .. table.concat(parts, ";"), "GROUP")
+            -- my talented cooldowns ("T", ignored by older versions)
+            local tal = {}
+            for _, name in ipairs(list) do
+                local cd = myCd(name, tracked[name])
+                if cd ~= tracked[name] then
+                    tal[#tal + 1] = ("%s:%d"):format(name, cd)
+                end
+            end
+            if #tal > 0 then
+                FF.Send("D", "T" .. table.concat(tal, ";"), "GROUP")
+            end
         end
     end
 
@@ -409,7 +464,7 @@ FF.Init("Cooldowns", function()
         PALADIN = { "Divine Intervention", "Lay on Hands", "Blessing of Protection", "Divine Shield" },
         WARLOCK = { "Soulstone Resurrection" },
         WARRIOR = { "Shield Wall", "Challenging Shout", "Retaliation", "Recklessness" },
-        MAGE = { "Evocation" },
+        MAGE = { "Evocation", "Counterspell" },
     }
     -- Shown only for players whose raid role is Tank
     local TANK_ONLY = { ["Frenzied Regeneration"] = true }
@@ -464,6 +519,22 @@ FF.Init("Cooldowns", function()
             for name, rem in data:gmatch("([^:;]+):(%d+)") do
                 spells[name] = tonumber(rem)
             end
+        elseif op == "T" then
+            -- their talented cooldowns: bar lengths, and seen casts in boss fights
+            local m = record(key, display, {}, nil)
+            if m then
+                for name, cd in data:gmatch("([^:;]+):(%d+)") do
+                    cd = tonumber(cd)
+                    if tracked[name] and cd and cd > 0 then
+                        m.cd[name] = cd ~= tracked[name] and cd or nil
+                        if m.spells[name] then
+                            m.total[name] = cd
+                        end
+                    end
+                end
+            end
+            M.Refresh()
+            return
         else
             return -- an op from a newer version
         end
@@ -579,7 +650,7 @@ FF.Init("Cooldowns", function()
         -- an add-on's report (sent the moment they cast) is more exact than
         -- the base cooldown: keep it (a totem put down again starts over)
         if tracked[name] and (TOTEM_STATE[name] or not (m and m.spells[name] and m.spells[name] > now + 1)) then
-            record(key, display, { [name] = tracked[name] }, nil, unit)
+            record(key, display, { [name] = m and m.cd[name] or tracked[name] }, nil, unit)
         end
         M.Refresh()
     end)
@@ -705,7 +776,7 @@ FF.Init("Cooldowns", function()
             local start, duration, hidden = FF.SpellCooldown(mySpell(name))
             local rem = not hidden and start and duration > 1.5 and math.max(0, start + duration - GetTime()) or 0
             if rem <= 0 then
-                rem = tracked[name]
+                rem = myCd(name, tracked[name]) -- secret in combat: my talented time
             end
             myKey = myKey or FF.UnitKey("player")
             local target = sentTo[name]
@@ -769,11 +840,11 @@ FF.Init("Cooldowns", function()
             "Grounding Totem" } },
         { "Tidecaller", "SHAMAN", { "Reincarnation", "Mana Tide Totem", "Tremor Totem", "Disease Cleansing Totem",
             "Nature Resistance Totem" } },
-        { "Lightwell", "PRIEST", { "Power Infusion", "Fear Ward", "Contingency Plan", "Divine Grace" } },
-        { "Brightvow", "PALADIN", { "Divine Intervention", "Lay on Hands", "Blessing of Protection", "Divine Shield" } },
+        { "Lightwell", "PRIEST", { "Power Infusion", "Fear Ward", "Contingency Plan", "Divine Grace", "Silence" } },
+        { "Brightvow", "PALADIN", { "Divine Intervention", "Lay on Hands", "Blessing of Protection", "Divine Shield", "Templar's Bulwark" } },
         { "Felspark", "WARLOCK", { "Soulstone Resurrection" } },
         { "Ironwall", "WARRIOR", { "Shield Wall", "Last Stand", "Challenging Shout", "Recklessness", "Retaliation" } },
-        { "Frostweave", "MAGE", { "Ice Block", "Evocation" } },
+        { "Frostweave", "MAGE", { "Ice Block", "Evocation", "Counterspell" } },
     }
     local testMembers, testTimer
 
@@ -786,7 +857,7 @@ FF.Init("Cooldowns", function()
         local now, n = GetTime(), 0
         testMembers = {}
         for _, p in ipairs(TEST_GROUP) do
-            local m = { key = "test:" .. p[1], name = p[1], class = p[2], test = true, spells = {}, total = {}, lastOn = {} }
+            local m = { key = "test:" .. p[1], name = p[1], class = p[2], test = true, spells = {}, total = {}, lastOn = {}, cd = {} }
             for _, spell in ipairs(p[3]) do
                 local cd = tracked[spell]
                 if cd then
@@ -999,7 +1070,9 @@ FF.Init("Cooldowns", function()
             rows[#rows + 1] = {
                 icon = spellIcon(e.spell),
                 text = (db.showSpellName and (e.spell .. "  ") or "") .. FF.ClassColor(e.m.class, db.nicknames and FF.NickOr(e.m.key, e.m.name) or e.m.name)
-                    .. (on and (FF.Hex(FF.C.muted) .. " > " .. on .. "|r") or ""),
+                    .. (on and (FF.Hex(FF.C.muted) .. " > " .. on .. "|r") or "")
+                    .. (e.m.cd and e.m.cd[e.spell] and (FF.Hex(FF.C.muted) .. " (talented "
+                        .. FF.Clock(e.m.cd[e.spell]) .. ")|r") or ""),
                 right = right,
                 -- default: the red drains away as the cooldown comes back
                 -- (totems: green, the time the totem has left)
