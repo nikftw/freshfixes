@@ -99,6 +99,10 @@ local function homeRealm()
     if readable(realm) and type(realm) == "string" and realm ~= "" then
         return realm
     end
+    -- Forever can give no realm at all (GetNormalizedRealmName nil, seen
+    -- 2026-12-09), which left every player without a key. Characters are
+    -- compared without the realm anyway (FF.BareKey), so any fixed one works.
+    return "Forever"
 end
 
 -- "Name" or "Name-Realm" or "First Surname-Realm" -> display, key
