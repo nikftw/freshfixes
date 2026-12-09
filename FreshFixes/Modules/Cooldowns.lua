@@ -74,6 +74,9 @@ FF.Init("Cooldowns", function()
         { "Recklessness", 1800, 1719 }, { "Challenging Shout", 600, 1161 }, { "Challenging Roar", 600, 5209 },
         { "Divine Shield", 300, 642 }, { "Ice Block", 300, 11958 }, { "Evocation", 480, 12051 },
         { "Tranquilizing Shot", 20, 19801 },
+        -- Druid: Barkskin 22812 (1 min, every druid), Frenzied Regeneration
+        -- 22842 (3 min, shown for tanks only)
+        { "Barkskin", 60, 22812 }, { "Frenzied Regeneration", 180, 22842 },
         -- Totems (wowhead.com/forever): Mana Tide 16190/17354/17359 (13 s, 5 min
         -- cd, above); Grounding 8177 (45 s, 15 s cd). No cooldown, 5 min totems
         -- (the number here is how long they last): Tremor 8143, Poison
@@ -200,6 +203,8 @@ FF.Init("Cooldowns", function()
         ["Ice Block"] = { 11958 },
         ["Evocation"] = { 12051 },
         ["Tranquilizing Shot"] = { 19801 },
+        ["Barkskin"] = { 22812 },
+        ["Frenzied Regeneration"] = { 22842 },
         ["Grounding Totem"] = { 8177 },
         ["Tremor Totem"] = { 8143 },
         ["Poison Cleansing Totem"] = { 8166 },
@@ -398,7 +403,7 @@ FF.Init("Cooldowns", function()
     -- books), listed as ready until a report or a seen cast says otherwise, so
     -- players without an add-on show up before their first cast.
     local CLASS_BASE = {
-        DRUID = { "Rebirth", "Innervate", "Tranquility", "Challenging Roar" },
+        DRUID = { "Rebirth", "Innervate", "Tranquility", "Challenging Roar", "Barkskin", "Frenzied Regeneration" },
         SHAMAN = { "Reincarnation", "Grounding Totem", "Tremor Totem", "Poison Cleansing Totem",
             "Disease Cleansing Totem", "Nature Resistance Totem" },
         PALADIN = { "Divine Intervention", "Lay on Hands", "Blessing of Protection", "Divine Shield" },
@@ -406,6 +411,30 @@ FF.Init("Cooldowns", function()
         WARRIOR = { "Shield Wall", "Challenging Shout", "Retaliation", "Recklessness" },
         MAGE = { "Evocation" },
     }
+    -- Shown only for tanks: tank role, main tank / assist, or (you) bear form
+    local TANK_ONLY = { ["Frenzied Regeneration"] = true }
+    local function isTank(m)
+        local u = m and m.key and FF.UnitByKey(m.key)
+        if not u then
+            return false
+        end
+        local role = UnitGroupRolesAssigned and UnitGroupRolesAssigned(u)
+        if readable(role) and role == "TANK" then
+            return true
+        end
+        for _, a in ipairs({ "MAINTANK", "MAINASSIST" }) do
+            local ok, yes = pcall(GetPartyAssignment, a, u)
+            if ok and readable(yes) and yes then
+                return true
+            end
+        end
+        if UnitIsUnit(u, "player") then
+            local form = GetShapeshiftFormID and GetShapeshiftFormID()
+            return readable(form) and (form == 5 or form == 8) or false
+        end
+        return false
+    end
+
     local function seedRoster()
         if not (active() and IsInGroup()) then
             return
@@ -956,7 +985,8 @@ FF.Init("Cooldowns", function()
         local list = {}
         for _, m in pairs(data()) do
             for spell, ready in pairs(m.spells) do
-                if tracked[spell] and not db.off[spell] and (not db.onlyOnCooldown or ready > now) then
+                if tracked[spell] and not db.off[spell] and (not db.onlyOnCooldown or ready > now)
+                    and (not TANK_ONLY[spell] or isTank(m)) then
                     list[#list + 1] = { m = m, spell = spell, left = math.max(0, ready - now) }
                 end
             end
