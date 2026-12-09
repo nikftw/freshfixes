@@ -2014,6 +2014,52 @@ FF.Init("Auras", function()
     ---------------------------------------------------------------------------
     do
         local quick = { v = "" }
+        -- trigger-name filter for the list (not saved); refocus after a rebuild
+        local search = { v = "", focus = false, timer = nil }
+
+        local function searchBox(L)
+            local top = L.y - 32 -- the header row just taken
+            local box = FF.UI.Input(L.parent, 180, 20, function() return search.v end, nil)
+            box:SetPoint("TOPRIGHT", L.parent, "TOPRIGHT", -12, -top - 6)
+            local e = box.edit
+            local hint = FF.Text(box, "small")
+            hint:SetPoint("LEFT", 6, 0)
+            hint:SetText("Search triggers")
+            hint:SetTextColor(FF.C.muted[1], FF.C.muted[2], FF.C.muted[3])
+            hint:SetShown(search.v == "")
+            e:SetScript("OnTextChanged", function(self, user)
+                hint:SetShown(self:GetText() == "")
+                if not user then return end
+                search.v = self:GetText()
+                search.focus = true
+                if search.timer then search.timer:Cancel() end
+                search.timer = C_Timer.NewTimer(0.3, function()
+                    search.timer = nil
+                    FF.RebuildSettings("Auras")
+                end)
+            end)
+            e:HookScript("OnEditFocusLost", function()
+                if not search.timer then search.focus = false end
+            end)
+            e:SetScript("OnEscapePressed", function(self)
+                self:SetText("")
+                search.v = ""
+                search.focus = false
+                self:ClearFocus()
+                FF.RebuildSettings("Auras")
+            end)
+            if search.focus then
+                C_Timer.After(0, function()
+                    e:SetFocus()
+                    e:SetCursorPosition(#search.v)
+                end)
+            end
+        end
+
+        local function matches(t)
+            local q = search.v:lower():match("^%s*(.-)%s*$")
+            return q == "" or (t.name or ""):lower():find(q, 1, true) ~= nil
+        end
         local open -- id of the trigger being edited
 
         -- What this trigger can do in combat, in plain words
@@ -2266,6 +2312,7 @@ FF.Init("Auras", function()
 
         FF.Settings("Auras", function(L)
             L:Header("Aura Tracking")
+            searchBox(L)
             L:Desc("Alerts for any buff or debuff on you, the group, a boss or your target. Share the set with the raid"
                 .. " between pulls: addon messages and raid warnings are blocked during boss fights, so each player's"
                 .. " client then alerts on its own. In combat the game hides most aura data; each trigger says below"
@@ -2316,8 +2363,16 @@ FF.Init("Auras", function()
                 end
             end } })
 
+            local shown = 0
             for i, t in ipairs(db.triggers) do
-                triggerBlock(L, i, t)
+                if matches(t) then
+                    triggerBlock(L, i, t)
+                    shown = shown + 1
+                end
+            end
+            if shown == 0 and #db.triggers > 0 then
+                L:Header("Triggers")
+                L:Desc(('No trigger name contains "%s".'):format(search.v))
             end
         end)
     end
