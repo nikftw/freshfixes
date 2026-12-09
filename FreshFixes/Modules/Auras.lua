@@ -2020,7 +2020,8 @@ FF.Init("Auras", function()
         local function searchBox(L)
             local top = L.y - 32 -- the header row just taken
             local box = FF.UI.Input(L.parent, 180, 20, function() return search.v end, nil)
-            box:SetPoint("TOPRIGHT", L.parent, "TOPRIGHT", -12, -top - 6)
+            -- right end of the header row, inside the card (which spans 6 .. width - 6)
+            box:SetPoint("TOPLEFT", L.parent, "TOPLEFT", L.width - 14 - 180, -top - 8)
             local e = box.edit
             local hint = FF.Text(box, "small")
             hint:SetPoint("LEFT", 6, 0)
@@ -2312,7 +2313,6 @@ FF.Init("Auras", function()
 
         FF.Settings("Auras", function(L)
             L:Header("Aura Tracking")
-            searchBox(L)
             L:Desc("Alerts for any buff or debuff on you, the group, a boss or your target. Share the set with the raid"
                 .. " between pulls: addon messages and raid warnings are blocked during boss fights, so each player's"
                 .. " client then alerts on its own. In combat the game hides most aura data; each trigger says below"
@@ -2363,6 +2363,9 @@ FF.Init("Auras", function()
                 end
             end } })
 
+            -- the list starts here, with its search box on the header row
+            L:Header(("Triggers (%d)"):format(#db.triggers))
+            searchBox(L)
             local shown = 0
             for i, t in ipairs(db.triggers) do
                 if matches(t) then
@@ -2371,7 +2374,6 @@ FF.Init("Auras", function()
                 end
             end
             if shown == 0 and #db.triggers > 0 then
-                L:Header("Triggers")
                 L:Desc(('No trigger name contains "%s".'):format(search.v))
             end
         end)
