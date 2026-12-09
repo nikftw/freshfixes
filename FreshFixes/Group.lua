@@ -311,3 +311,91 @@ function FF.FramesForUnit(unit, list)
     end
     return found
 end
+
+---------------------------------------------------------------------------
+-- Your main talent tree (1-3, 0 = can't tell yet). Forever's talent API
+-- reports 0 points in every tree, so this goes by which deep talents you
+-- know: the 31-point talent first, then 21- and 11-point ones. IDs checked
+-- on wowhead.com/forever.
+---------------------------------------------------------------------------
+local TREE_TALENTS = { -- [class] = { [tree] = { { spellID, tier }, ... } }
+    WARRIOR = {
+        { { 12294, 31 }, { 12292, 21 } },         -- Mortal Strike, Sweeping Strikes
+        { { 23881, 31 } },                         -- Bloodthirst
+        { { 23922, 31 }, { 12975, 11 } },         -- Shield Slam, Last Stand
+    },
+    ROGUE = {
+        { { 14983, 31 }, { 14177, 21 } },         -- Vigor, Cold Blood
+        { { 13750, 31 } },                         -- Adrenaline Rush
+        { { 14185, 31 }, { 14183, 21 } },         -- Preparation, Premeditation
+    },
+    HUNTER = {
+        { { 19574, 31 }, { 19577, 21 } },         -- Bestial Wrath, Intimidation
+        { { 19506, 31 }, { 19434, 11 } },         -- Trueshot Aura, Aimed Shot
+        { { 19306, 21 }, { 19263, 11 } },         -- Counterattack, Deterrence
+    },
+    MAGE = {
+        { { 12042, 31 }, { 12043, 21 } },         -- Arcane Power, Presence of Mind
+        { { 11129, 31 }, { 11113, 21 } },         -- Combustion, Blast Wave
+        { { 11426, 31 }, { 12472, 11 } },         -- Ice Barrier, Cold Snap
+    },
+    WARLOCK = {
+        { { 18265, 21 } },                         -- Siphon Life
+        { { 19028, 31 }, { 18708, 11 } },         -- Soul Link, Fel Domination
+        { { 17962, 31 }, { 17877, 11 } },         -- Conflagrate, Shadowburn
+    },
+    PRIEST = {
+        { { 10060, 31 }, { 14751, 11 } },         -- Power Infusion, Inner Focus
+        { { 20711, 31 }, { 724, 21 } },           -- Spirit of Redemption, Lightwell
+        { { 15473, 31 }, { 15286, 21 } },         -- Shadowform, Vampiric Embrace
+    },
+    DRUID = {
+        { { 24858, 31 }, { 16689, 11 } },         -- Moonkin Form, Nature's Grasp
+        { { 17007, 31 } },                         -- Leader of the Pack
+        { { 18562, 31 }, { 17116, 21 } },         -- Swiftmend, Nature's Swiftness
+    },
+    PALADIN = {
+        { { 20473, 31 }, { 20216, 11 } },         -- Holy Shock, Divine Favor
+        { { 20925, 31 } },                         -- Holy Shield
+        { { 20066, 31 }, { 20375, 11 } },         -- Repentance, Seal of Command
+    },
+    SHAMAN = {
+        { { 16166, 31 } },                         -- Elemental / Lightning Mastery
+        { { 17364, 31 }, { 16268, 11 } },         -- Stormstrike, Spirit Weapons
+        { { 16190, 31 }, { 16188, 21 } },         -- Mana Tide Totem, Nature's Swiftness
+    },
+}
+
+local function knowsSpell(id)
+    for _, fn in ipairs({ IsPlayerSpell, C_SpellBook and C_SpellBook.IsSpellKnown, IsSpellKnown }) do
+        if type(fn) == "function" then
+            local ok, r = pcall(fn, id)
+            if ok and readable(r) and r == true then
+                return true
+            end
+        end
+    end
+    return false
+end
+
+function FF.TalentTree()
+    local trees = TREE_TALENTS[select(2, UnitClass("player"))]
+    if not trees then
+        return 0
+    end
+    local best, tree, tie = 0, 0, false
+    for t, list in ipairs(trees) do
+        local score = 0
+        for _, e in ipairs(list) do
+            if e[2] > score and knowsSpell(e[1]) then
+                score = e[2]
+            end
+        end
+        if score > best then
+            best, tree, tie = score, t, false
+        elseif score > 0 and score == best then
+            tie = true
+        end
+    end
+    return tie and 0 or tree
+end

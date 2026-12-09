@@ -22,6 +22,12 @@ FF.Init("Consumes", function()
     -- [character] = spec key, read from the talent tree with the most points
     -- the first time the talents can be read; "auto" = read it again
     db.charSpecs = db.charSpecs or {}
+    -- The first detection read the client's placeholder spec (always tree 1):
+    -- read every character's talents again once
+    if not db.talentFix then
+        db.talentFix = true
+        wipe(db.charSpecs)
+    end
     -- Your own lists, made when you edit a template in settings:
     -- [class][spec key] = { { t = line type, items = { itemID, ... }, buffs = { spellID or "name", ... } }, ... }
     db.lists = db.lists or {}
@@ -453,18 +459,16 @@ FF.Init("Consumes", function()
     end
 
     local function talentTab()
+        -- Known deep talents: Forever's talent API reports 0 points everywhere
+        local tree = FF.TalentTree()
+        if tree > 0 then
+            return tree
+        end
         local best, tab = 0, 0
         for t = 1, 3 do
             local pts = tabPoints(t)
             if pts > best then
                 best, tab = pts, t
-            end
-        end
-        if tab == 0 then -- points not readable: the client's own pick, if any
-            local S = C_SpecializationInfo
-            local ok, idx = pcall(S and S.GetSpecialization or GetSpecialization)
-            if ok and readable(idx) and type(idx) == "number" and idx >= 1 and idx <= 3 then
-                tab = idx
             end
         end
         return tab

@@ -359,6 +359,8 @@ FF.Init("Blessings", function()
         -- Primary talent tab (1..3) by points invested; 0 unknown. Works for any class.
         -- C_SpecializationInfo is the real API on Forever; GetTalentTabInfo is
         -- only there with loadDeprecationFallbacks.
+        local tree = FF.TalentTree() -- known deep talents (Forever reports 0 points)
+        if tree > 0 then return tree end
         local S = C_SpecializationInfo
         if not ((S and S.GetSpecializationInfo) or GetTalentTabInfo) then return 0 end
         local best, spec = 0, 0
