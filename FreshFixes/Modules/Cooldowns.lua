@@ -151,8 +151,25 @@ FF.Init("Cooldowns", function()
     local spellName = C_Spell.GetSpellName
     local myKey
 
+    -- Do I have this spell? By name first, then by its spell ID (a name that
+    -- doesn't resolve on this client would otherwise hide all my cooldowns)
+    local isKnownId = (C_SpellBook and C_SpellBook.IsSpellKnown) or IsPlayerSpell
     local function known(name)
-        return C_Spell.GetSpellInfo(name) ~= nil
+        local ok, info = pcall(C_Spell.GetSpellInfo, name)
+        if ok and readable(info) and info ~= nil then
+            return true
+        end
+        local id = db.extraIds[name]
+        for _, d in ipairs(DEFAULTS) do
+            if d[1] == name then
+                id = d[3]
+            end
+        end
+        if id and isKnownId then
+            local okId, has = pcall(isKnownId, id)
+            return okId and readable(has) and has == true
+        end
+        return false
     end
 
     -- My utility totems that are down: [name] = seconds left, or nil while
@@ -295,9 +312,10 @@ FF.Init("Cooldowns", function()
         end
     end
 
-    -- Either display on, and in dungeons and raids only unless open world is on
+    -- Either display on, and in a raid group, dungeon or raid instance (or
+    -- anywhere with open world on)
     local function active()
-        return (db.show or db.btnShow) and (db.openWorld or FF.InGroupContent())
+        return (db.show or db.btnShow) and (db.openWorld or IsInRaid() or FF.InGroupContent()) and true or false
     end
 
     -- Cooldowns every level-60 member of a class has (no talents, races or
@@ -1564,7 +1582,7 @@ FF.Init("Cooldowns", function()
         local on = function() return db.show end
         local anyOn = function() return db.show or db.btnShow end
         L:Toggle("Only in raids (not parties)", db, "raidOnly", { dep = anyOn, onChange = M.Refresh })
-        L:Toggle("Also work in the open world", db, "openWorld", { dep = anyOn, tip = "Off: only inside dungeons and raids",
+        L:Toggle("Also work in the open world", db, "openWorld", { dep = anyOn, tip = "Off: only in a raid group or inside a dungeon or raid",
             onChange = M.Wake })
         L:Toggle("Only list spells that are on cooldown", db, "onlyOnCooldown", { dep = on, onChange = M.Refresh })
         L:Toggle("Show spell names", db, "showSpellName", { dep = on, onChange = M.Refresh, tip = "The spell icon is always shown" })
