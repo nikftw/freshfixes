@@ -36,7 +36,7 @@ FF.Init("Cooldowns", function()
     local readable = FF.readable
     local db = FF.DB("cooldowns", {
         show = true, raidOnly = false, openWorld = false, onlyOnCooldown = false,
-        width = 200, perColumn = 12, columns = 3, locked = true, showSpellName = false, showTitle = true,
+        width = 200, perColumn = 12, columns = 3, locked = true, showSpellName = false, showTitle = false,
         sortBy = "spellReady", readyFirst = false, reverse = false,
         clickCall = true, barFills = false, showLastOn = true, barRight = true, nicknames = true,
         reqHighlight = true, reqAlert = true,
