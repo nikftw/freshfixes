@@ -151,66 +151,74 @@ FF.Init("Cooldowns", function()
     local spellName = C_Spell.GetSpellName
     local myKey
 
-    -- My spellbook: [spell name] = spell ID of the rank I have. The IDs in
-    -- DEFAULTS are rank 1 (Lay on Hands 633), which the client doesn't count
-    -- as known once a higher rank (10310) replaces it, so match by name here.
-    local book
-    local function scanBook()
-        book = {}
-        local SB = C_SpellBook
-        if not (SB and SB.GetNumSpellBookSkillLines and SB.GetSpellBookSkillLineInfo and SB.GetSpellBookItemInfo) then
-            return
-        end
-        local bank = Enum.SpellBookSpellBank and Enum.SpellBookSpellBank.Player or 0
-        local okN, lines = pcall(SB.GetNumSpellBookSkillLines)
-        for l = 1, okN and readable(lines) and lines or 0 do
-            local okL, line = pcall(SB.GetSpellBookSkillLineInfo, l)
-            if okL and type(line) == "table" and readable(line.itemIndexOffset) and readable(line.numSpellBookItems) then
-                for i = line.itemIndexOffset + 1, line.itemIndexOffset + line.numSpellBookItems do
-                    local okI, it = pcall(SB.GetSpellBookItemInfo, i, bank)
-                    if okI and type(it) == "table" and readable(it.name) and readable(it.spellID)
-                        and it.spellID and not it.isOffSpec then
-                        book[it.name] = math.max(book[it.name] or 0, it.spellID)
-                    end
-                end
+    -- Every rank's spell ID on Forever (kovarel.com/wow-forever spell pages,
+    -- Dec 2026), highest first. A rank-1 ID isn't "known" once a higher rank
+    -- replaces it (Lay on Hands 633 -> 10310), so check every rank.
+    -- Soulstone Resurrection: a warlock has it if they know Create Soulstone.
+    local RANKS = {
+        ["Rebirth"] = { 20748, 20747, 20742, 20739, 20484 },
+        ["Soulstone Resurrection"] = { 20757, 20756, 20755, 20752, 693 },
+        ["Reincarnation"] = { 20608 },
+        ["Divine Intervention"] = { 19752 },
+        ["Innervate"] = { 29166 },
+        ["Mana Tide Totem"] = { 1325256, 17359, 17354, 16190 },
+        ["Tranquility"] = { 9863, 9862, 8918, 740 },
+        ["Power Infusion"] = { 10060 },
+        ["Lay on Hands"] = { 10310, 2800, 633 },
+        ["Blessing of Protection"] = { 10278, 5599, 1022 },
+        ["Contingency Plan"] = { 1277640, 1277639, 1277638, 1277634, 1277462 },
+        ["Divine Grace"] = { 1277378, 1277377, 1277376, 1277374, 1277372, 1277371, 1277370 },
+        ["Fear Ward"] = { 6346 },
+        ["Shield Wall"] = { 871 },
+        ["Last Stand"] = { 12975 },
+        ["Retaliation"] = { 20230 },
+        ["Recklessness"] = { 1719 },
+        ["Challenging Shout"] = { 1161 },
+        ["Challenging Roar"] = { 5209 },
+        ["Divine Shield"] = { 1020, 642 },
+        ["Ice Block"] = { 11958 },
+        ["Evocation"] = { 12051 },
+        ["Tranquilizing Shot"] = { 19801 },
+        ["Grounding Totem"] = { 8177 },
+        ["Tremor Totem"] = { 8143 },
+        ["Poison Cleansing Totem"] = { 8166 },
+        ["Disease Cleansing Totem"] = { 8170 },
+        ["Nature Resistance Totem"] = { 10601, 10600, 10595 },
+    }
+    local isKnownId = (C_SpellBook and C_SpellBook.IsSpellKnown) or IsSpellKnown
+    local function knowsId(id)
+        for _, fn in ipairs({ isKnownId, IsPlayerSpell }) do
+            local ok, has = pcall(fn, id)
+            if ok and readable(has) and has == true then
+                return true
             end
-        end
-    end
-    FF.On("SPELLS_CHANGED", function()
-        book = nil
-    end)
-    -- Spell ID (or name) to ask the client about one of my spells
-    local function mySpell(name)
-        if not book then
-            scanBook()
-        end
-        return book[name] or name
-    end
-
-    -- Do I have this spell? Spellbook first, then by name, then the listed ID
-    local isKnownId = (C_SpellBook and C_SpellBook.IsSpellKnown) or IsPlayerSpell
-    local function known(name)
-        if not book then
-            scanBook()
-        end
-        if book[name] then
-            return true
-        end
-        local ok, info = pcall(C_Spell.GetSpellInfo, name)
-        if ok and readable(info) and info ~= nil then
-            return true
-        end
-        local id = db.extraIds[name]
-        for _, d in ipairs(DEFAULTS) do
-            if d[1] == name then
-                id = d[3]
-            end
-        end
-        if id and isKnownId then
-            local okId, has = pcall(isKnownId, id)
-            return okId and readable(has) and has == true
         end
         return false
+    end
+    -- The highest rank of a spell I know (nil = none / not in RANKS)
+    local function myRank(name)
+        for _, id in ipairs(RANKS[name] or { db.extraIds[name] }) do
+            if knowsId(id) then
+                return id
+            end
+        end
+    end
+    -- Spell ID (or name) to ask the client about one of my spells
+    local function mySpell(name)
+        return myRank(name) or name
+    end
+
+    -- Do I have this spell? Any Forever rank; spells you added by name only
+    -- fall back to the client resolving the name
+    local function known(name)
+        if myRank(name) then
+            return true
+        end
+        if RANKS[name] then
+            return false
+        end
+        local ok, info = pcall(C_Spell.GetSpellInfo, name)
+        return ok and readable(info) and info ~= nil or false
     end
 
     -- My utility totems that are down: [name] = seconds left, or nil while
@@ -248,6 +256,12 @@ FF.Init("Cooldowns", function()
             local me = myKey and members[slot(myKey)]
             local ready = me and me.spells[name]
             return ready and math.max(0, ready - GetTime()) or nil
+        end
+        if name == "Soulstone Resurrection" then
+            -- the stone's cooldown is on the item: keep the time from when it was used
+            local me = myKey and members[slot(myKey)]
+            local ready = me and me.spells[name]
+            return ready and math.max(0, ready - GetTime()) or 0
         end
         return start and duration > 1.5 and math.max(0, start + duration - GetTime()) or 0
     end
