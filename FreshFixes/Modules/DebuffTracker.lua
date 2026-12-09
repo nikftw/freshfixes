@@ -132,6 +132,7 @@ FF.Init("DebuffTracker", function()
         showDuration = true,
         goodTint = true, -- green over a full-strength debuff (off: its own colours)
         iconSize = 26,
+        alwaysShow = false, -- off: only in combat with a target
         textSize = 12,
     })
     db.show = db.show or {}
@@ -559,8 +560,23 @@ FF.Init("DebuffTracker", function()
         b.dur:SetText(db.showDuration and durText(st.expires) or "")
     end
 
+    -- Shown in combat with a target unless "Always show" is on; also while
+    -- unlocked or previewing. Alpha, not Hide: the game's aura container
+    -- inside this frame can't be shown or hidden in combat.
+    local fighting = UnitAffectingCombat("player") and true or false
+    local function applyVisibility()
+        if not win then
+            return
+        end
+        local on = db.alwaysShow or not db.locked or M.previewing
+            or (fighting and UnitExists("target"))
+        win:SetAlpha(on and 1 or 0)
+    end
+    M.ApplyVisibility = applyVisibility
+
     local function applyLock()
         ensureWin()
+        applyVisibility()
         win.title:SetShown(not db.locked)
         win:EnableMouse(not db.locked)
         if db.locked then
@@ -588,6 +604,7 @@ FF.Init("DebuffTracker", function()
         else
             win:Hide()
         end
+        applyVisibility()
         local found = not container and scanTarget() or nil
 
         for i, slot in ipairs(slots) do
@@ -680,6 +697,7 @@ FF.Init("DebuffTracker", function()
         if event == "PLAYER_TARGET_CHANGED" and container then
             -- Same unit token, new mob: the client needs a full refresh.
             pcall(container.UpdateAllAuras, container)
+            applyVisibility()
             if pending then
                 M.Refresh()
             end
@@ -696,9 +714,15 @@ FF.Init("DebuffTracker", function()
     end)
     FF.On("FF_ZONE", M.Apply)
     FF.On("PLAYER_REGEN_ENABLED", function()
+        fighting = false
+        applyVisibility()
         if pending then
             M.Refresh()
         end
+    end)
+    FF.On("PLAYER_REGEN_DISABLED", function()
+        fighting = true
+        applyVisibility()
     end)
 
     -- Preview (settings page button): sample states drawn on our own icons with
@@ -757,6 +781,7 @@ FF.Init("DebuffTracker", function()
             end
             timer:Cancel()
             timer = nil
+            M.previewing = false
             M.Refresh()
             if container and restricted() then
                 pending = true -- slots that could not be switched back on
@@ -778,6 +803,7 @@ FF.Init("DebuffTracker", function()
                 return
             end
             timer = C_Timer.NewTimer(30, stop)
+            M.previewing = true
             M.Refresh()
             FF.print("Debuff Tracker preview for 30s, press Preview again to hide")
         end
@@ -814,6 +840,10 @@ FF.Init("DebuffTracker", function()
                     FF.print(db.locked and "Debuff Tracker locked" or "Debuff Tracker unlocked — drag the title")
                 end,
             },
+        })
+        L:Toggle("Always show", db, "alwaysShow", {
+            tip = "Off: the icons only show in combat while you have a target (and while the frame is unlocked or previewing).",
+            onChange = applyVisibility,
         })
         L:Toggle("Show duration text", db, "showDuration", {
             onChange = function()
