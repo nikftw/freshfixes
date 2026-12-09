@@ -40,7 +40,7 @@ FF.Init("Cooldowns", function()
         sortBy = "spellReady", readyFirst = false, reverse = false,
         clickCall = true, barFills = false, showLastOn = true, barRight = true, nicknames = true,
         reqHighlight = true, reqAlert = true,
-        reqSound = "RAID_WARNING", reqDuration = 8, reqIconSize = 48, reqGlow = "solid",
+        reqSound = "RAID_WARNING", reqDuration = 8, reqIconSize = 80, reqGlow = "solid", reqFrameIcon = true,
         -- the optional icon-button display
         btnShow = false, btnLocked = true, btnSize = 36, btnPerRow = 6, btnGrow = "RIGHT",
         btnNames = true, btnClick = true,
@@ -1339,6 +1339,16 @@ FF.Init("Cooldowns", function()
                 o.glow:SetColorTexture(C.accent[1], C.accent[2], C.accent[3], style == "soft" and 0.28 or 0.12)
             end
         end
+        -- the requested spell's icon in the middle of their frame
+        if o.icon then
+            local show = db.reqFrameIcon and o.spell and w >= 8 and h >= 8
+            o.icon:SetShown(show and true or false)
+            if show then
+                local sz = math.floor(math.min(h * 0.7, w * 0.7, 40))
+                o.icon:SetSize(sz, sz)
+                o.icon:SetTexture(spellIcon(o.spell))
+            end
+        end
         if style == "off" or style == "soft" or w < 4 or h < 4 then return end
         local i = 0
         local function edge(x, y, ew, eh)
@@ -1387,6 +1397,10 @@ FF.Init("Cooldowns", function()
         a:SetToAlpha(0.35)
         a:SetDuration(0.5)
         o.pulse = ag
+        o.icon = o:CreateTexture(nil, "OVERLAY", nil, 7)
+        o.icon:SetPoint("CENTER")
+        o.icon:SetTexCoord(0.1, 0.9, 0.1, 0.9)
+        o.icon:Hide()
         o:SetScript("OnSizeChanged", layoutOverlay)
         return o
     end
@@ -1445,7 +1459,12 @@ FF.Init("Cooldowns", function()
         local size = math.max(24, math.min(96, tonumber(db.reqIconSize) or 48))
         f.icon:SetSize(size, size)
         f.icon:SetTexture(spellIcon(spell))
-        f:SetSize(math.max(220, size + 200), math.max(size + 8, 56))
+        -- 6 px bigger than the add-on's normal text
+        local face, fsz, flags = FF.Fonts.normal:GetFont()
+        if face then
+            f.label:SetFont(face, (fsz or 12) + 6, flags)
+        end
+        f:SetSize(math.max(260, size + 260), math.max(size + 8, 56))
         f.label:SetText(text)
         f:Show()
     end
@@ -1481,6 +1500,7 @@ FF.Init("Cooldowns", function()
         if a.timer then a.timer:Cancel() end
         for _, o in ipairs(a.frames) do
             o.pulse:Stop()
+            o.spell = nil
             o:Hide()
             o:ClearAllPoints()
             pool[#pool + 1] = o
@@ -1564,7 +1584,7 @@ FF.Init("Cooldowns", function()
 
     function M.Highlight(unit, key, spell)
         release(key) -- a new request replaces this sender's old one
-        if (db.reqGlow or "solid") == "off" then
+        if (db.reqGlow or "solid") == "off" and not db.reqFrameIcon then
             lit[key] = { frames = {}, spell = spell }
             lit[key].timer = C_Timer.NewTimer(db.reqDuration or 8, function()
                 release(key)
@@ -1582,6 +1602,7 @@ FF.Init("Cooldowns", function()
             o:ClearAllPoints()
             o:SetPoint("TOPLEFT", f, "TOPLEFT", 0, 0)
             o:SetPoint("BOTTOMRIGHT", f, "BOTTOMRIGHT", 0, 0)
+            o.spell = spell
             o:Show()
             layoutOverlay(o)
             if (db.reqGlow or "solid") ~= "off" then
@@ -1750,6 +1771,8 @@ FF.Init("Cooldowns", function()
         local hl = function() return db.reqHighlight end
         L:Select("Frame glow style", db, "reqGlow", GLOW_STYLES, { dep = hl, width = 180,
             tip = "Border drawn over the requester's raid/party frame" })
+        L:Toggle("Spell icon on their raid frame", db, "reqFrameIcon", { dep = hl,
+            tip = "The requested cooldown's icon in the middle of the requester's raid/party frame" })
         L:Toggle("Raid warning on request", db, "reqAlert", { onChange = M.ApplyRequest,
             tip = "Centre-screen popup with the spell icon: who requested which cooldown" })
         local alert = function() return db.reqAlert end
