@@ -47,6 +47,8 @@ FF.Init("Blessings", function()
         -- "icon" (the blessing), "square" (a block of colour) or "tint" (whole frame)
         raidMissingStyle = "icon", raidMissingPoint = "CENTER",
         raidMissingColor = { r = 1, g = 0.2, b = 0.2 },
+        helperTips = false, -- tooltips on the buff helper's buttons
+        popSide = "left", -- which side of a class cell its player pop-out opens on
     })
     db.assign = db.assign or {}
     db.normal = db.normal or {}
@@ -981,16 +983,16 @@ FF.Init("Blessings", function()
                 end
             end
 
-            local classesPresent = {}
+            -- Every class, present or not, so the plan is ready before anyone joins
             for c = 1, MAXC do
-                if #classMembers(c) > 0 then classesPresent[#classesPresent + 1] = c end
-            end
-
-            for _, c in ipairs(classesPresent) do
                 local members = classMembers(c)
                 local nMight, nWis = 0, 0
                 for _, m in ipairs(members) do
                     if unitNeedBless(m.unit) == 2 then nMight = nMight + 1 else nWis = nWis + 1 end
+                end
+                if #members == 0 then -- nobody here: the class's usual need
+                    local cls = CLASS[c]
+                    if PHYSICAL[cls] or cls == "PALADIN" then nMight = 1 else nWis = 1 end
                 end
                 local majority = nMight >= nWis and 2 or 1 -- Might or Wisdom
                 local minority = majority == 2 and 1 or 2
@@ -1679,7 +1681,11 @@ FF.Init("Blessings", function()
                 for side, spell in pairs(spells) do
                     local member = { unit = t.unit, score = score, near = inSpellRange(spell, t.unit) }
                     local list = lists[side]
-                    if spell == gSpell then
+                    -- Out of range: left out while the queue can still be rebuilt
+                    -- (out of combat, every 2 s); the secure click can't test range.
+                    if not member.near and not InCombatLockdown() then
+                        -- skipped
+                    elseif spell == gSpell then
                         local key = t.c .. ":" .. t.b
                         local e = groups[side][key]
                         if not e then
@@ -2076,7 +2082,7 @@ FF.Init("Blessings", function()
         end)
         pb:SetScript("PostClick", function() refreshHelper() end)
         pb:SetScript("OnEnter", function(self)
-            if not (pb.tname and pb.class) then return end
+            if not db.helperTips or not (pb.tname and pb.class) then return end
             local own = getNormal(me, pb.class, pb.tname)
             local g = tonumber((assign[me] or {})[pb.class]) or 0
             local tip = dispName(pb.tname, pb.unit)
@@ -2125,8 +2131,13 @@ FF.Init("Blessings", function()
         -- Auto Buff: each click casts the next queued blessing (works in combat).
         local auto = makeQueueButton("FreshFixesBlessAuto", helper)
         PV.ctrlLook(auto, "auto")
+        -- Out of combat: rebuild the queue at click time, so range is current
+        auto:SetScript("PreClick", function(self)
+            if not InCombatLockdown() then applyQueue(self, buildQueue(nil)) end
+        end)
         auto:SetScript("PostClick", function() refreshHelper() end)
         auto:SetScript("OnEnter", function(self)
+            if not db.helperTips then return end
             FF.Tip(self,
                 "Each click casts the next blessing you owe: missing first, then the oldest.\nLeft-click: Greater when you have Symbol of Kings (and Prefer Greater is on), otherwise Normal.\nRight-click: Greater whenever known.\nWorks in combat (targets are refreshed out of combat).",
                 "Auto Buff")
@@ -2154,6 +2165,7 @@ FF.Init("Blessings", function()
             end
         end)
         ab:SetScript("OnEnter", function(self)
+            if not db.helperTips then return end
             local lockTip = helperIsLocked()
                 and "Right-click to unlock (green) and drag the helper"
                 or "Right-click to lock (red)"
@@ -2335,7 +2347,11 @@ FF.Init("Blessings", function()
         local pw = tonumber(db.playerWidth) or 90
         if pw < 60 then pw = 60 elseif pw > 160 then pw = 160 end
         pop:ClearAllPoints()
-        pop:SetPoint("TOPRIGHT", cell, "TOPLEFT", -GAP, 0)
+        if db.popSide == "right" then
+            pop:SetPoint("TOPLEFT", cell, "TOPRIGHT", GAP, 0)
+        else
+            pop:SetPoint("TOPRIGHT", cell, "TOPLEFT", -GAP, 0)
+        end
         pop:SetSize(pw, math.max(1, n * HCELL_H + math.max(0, n - 1) * GAP))
         local reagent = symbolCount() > 0
         local g = tonumber((assign[me] or {})[c]) or 0
@@ -2604,8 +2620,14 @@ FF.Init("Blessings", function()
         for name in pairs(raidIconLit) do releaseRaidIcons(name) end
     end
 
+    -- A unit frame's unit: Blizzard/oUF keep it in a field, secure group
+    -- buttons (most raid-frame add-ons) in the "unit" attribute
     local function frameUnit(f)
         local u = f and (f.displayedUnit or f.unit)
+        if not u and f and f.GetAttribute then
+            local ok, a = pcall(f.GetAttribute, f, "unit")
+            u = ok and a or nil
+        end
         if type(u) == "string" and readable(u) then return u end
     end
 
@@ -2636,7 +2658,7 @@ FF.Init("Blessings", function()
             local n = 0
             while f and n < 20000 do
                 n = n + 1
-                if not f:IsForbidden() and rawget(f, "unit") ~= nil then
+                if not f:IsForbidden() and (rawget(f, "unit") ~= nil or (f.GetAttribute and f:GetAttribute("unit"))) then
                     local name = f:GetName()
                     local u = frameUnit(f)
                     if u and (u:find("^raid%d") or u:find("^party%d") or u == "player")
@@ -2803,7 +2825,11 @@ FF.Init("Blessings", function()
             if pw < 60 then pw = 60 elseif pw > 160 then pw = 160 end
             pop.owner, pop.away = cell, 0
             pop:ClearAllPoints()
-            pop:SetPoint("TOPRIGHT", cell, "TOPLEFT", -GAP, 0)
+            if db.popSide == "right" then
+                pop:SetPoint("TOPLEFT", cell, "TOPRIGHT", GAP, 0)
+            else
+                pop:SetPoint("TOPRIGHT", cell, "TOPLEFT", -GAP, 0)
+            end
             pop:SetSize(pw, math.max(1, n * HCELL_H + math.max(0, n - 1) * GAP))
             local st = STATES[c]
             for k = 1, math.max(n, #pop.buttons) do
@@ -3186,6 +3212,10 @@ FF.Init("Blessings", function()
             fmt = function(v) return v .. " px" end,
             tip = "Width of the hover-expanded individual player rows. Long names cut off; the timer always stays fully visible.",
         })
+        L:Select("Player list opens on the", db, "popSide", { { "left", "Left" }, { "right", "Right" } }, {
+            onChange = refreshHelper, tip = "Which side of a class cell its list of players opens on." })
+        L:Toggle("Tooltips on the buff helper", db, "helperTips", {
+            tip = "Hover help on the Auto, Assignments and player buttons." })
         L:Header("Raid frames")
         L:Toggle("Show missing blessings on raid frames", db, "raidMissingIcon", {
             onChange = function()
