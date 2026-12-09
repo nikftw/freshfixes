@@ -70,6 +70,9 @@ FF.Init("Consumes", function()
         { "Juju Power", 12451, 16323 },
         { "Elixir of the Phalanx", 250329, 1250920 },
         { "Elixir of Greater Fortitude", 250335, 1250931 },
+        { "Major Troll's Blood Elixir", 20004 },
+        { "Troll's Blood Elixir", 3826 },
+        { "Lesser Troll's Blood Elixir", 3388 },
         { "Greater Arcane Elixir", 13454, 17539 },
         { "Arcane Elixir", 9155, 11390 },
         { "Elixir of Shadow Power", 9264, 11474 },
@@ -130,6 +133,12 @@ FF.Init("Consumes", function()
         { "Distilled Firewater", 246948, 17038 },
         { "Thistle Tea", 7676 },
         { "Mana Ruby", 8008 },
+        -- buffs come from the item itself (GetItemSpell), so no spell IDs here
+        "alcohol",
+        { "Rumsey Rum Black Label", 21151 },
+        { "Gordok Green Grog", 18269 },
+        { "Rumsey Rum Dark", 21114 },
+        { "Kreeg's Stout Beatdown", 18284 },
     }
     local ITEM, BYID, POOL = {}, {}, {} -- name -> itemID; itemID -> { name, spell }; group -> { itemID, ... }
     do
@@ -167,6 +176,9 @@ FF.Init("Consumes", function()
         mageblood = { "elixir", "Greater Mageblood Elixir", "Lesser Mageblood Elixir" },
         crit = { "elixir", "Elixir of the Owl", "Elixir of Sages" },
         cleric = { "elixir", "Greater Cleric's Elixir", "Cleric's Elixir" },
+        phalanx = { "elixir", "Elixir of the Phalanx" },
+        trollsBlood = { "elixir", "Major Troll's Blood Elixir", "Troll's Blood Elixir" },
+        tankDrink = { "alcohol", "Rumsey Rum Black Label", "Gordok Green Grog", "Rumsey Rum Dark" },
         casterFood = { "food", "Lobster Stew", "Baked Salmon", "Spotted Yellowtail", "Nightfin Soup" },
         healerFood = { "food", "Sage's Tea", "Bat Hachee", "Prehistoric Pulled Raptor", "Soaring Pamplona" },
         tankFood = { "food", "Dirge's Kickin' Chimaerok Chops", "Savory Turtle Stew", "Clam Linguine" },
@@ -192,7 +204,7 @@ FF.Init("Consumes", function()
                 { "food", "Smoked Desert Dumplings", "Bear Bruscitti", "Steaming Stag Steak", "Poached Sunscale Salmon", "Mightfish Steak" },
                 S.stone, S.stoneOH, S.roids, S.ap },
             { key = "prot", name = "Protection", role = "Tank", tab = 3,
-                { "flask", "Flask of the Titans" }, S.agi, S.tankHp, S.str, S.tankFood,
+                { "flask", "Flask of the Titans" }, S.agi, S.tankHp, S.str, S.tankFood, S.tankDrink,
                 S.stone, { "buff", "Lung Juice Cocktail" }, S.ap },
         },
         ROGUE = {
@@ -258,10 +270,10 @@ FF.Init("Consumes", function()
         PRIEST = {
             { key = "discipline", name = "Discipline", role = "Healer", tab = 1,
                 { "flask", "Flask of Distilled Wisdom", "Flask of Natural Swiftness" }, S.cleric, S.mageblood, S.crit,
-                S.healerFood, S.healOil, S.cortex },
+                S.phalanx, S.trollsBlood, S.healerFood, S.healOil, S.cortex },
             { key = "holy", name = "Holy", role = "Healer", tab = 2,
                 { "flask", "Flask of Distilled Wisdom", "Flask of Natural Swiftness" }, S.cleric, S.mageblood, S.crit,
-                S.healerFood, S.healOil, S.cortex },
+                S.phalanx, S.trollsBlood, S.healerFood, S.healOil, S.cortex },
             { key = "shadow", name = "Shadow", role = "Caster DPS", tab = 3,
                 { "flask", "Flask of Supreme Power" }, S.spell, S.shadow, S.mageblood, S.crit, S.casterFood, S.oil, S.cortex },
         },
@@ -274,20 +286,20 @@ FF.Init("Consumes", function()
                 { "weapon", "Dense Weightstone", "Elemental Sharpening Stone" },
                 S.ap, S.scorpok },
             { key = "bear", name = "Feral Tank", role = "Tank", tab = 2, tank = true,
-                { "flask", "Flask of the Titans" }, S.agi, S.tankHp, S.str, S.tankFood,
+                { "flask", "Flask of the Titans" }, S.agi, S.tankHp, S.str, S.tankFood, S.tankDrink,
                 { "weapon", "Elemental Sharpening Stone", "Dense Sharpening Stone", "Dense Weightstone" },
                 { "buff", "Lung Juice Cocktail" }, S.ap },
             { key = "resto", name = "Restoration", role = "Healer", tab = 3,
                 { "flask", "Flask of Distilled Wisdom", "Flask of Natural Swiftness" }, S.cleric, S.mageblood, S.crit,
-                S.healerFood, S.healOil, S.cortex },
+                S.phalanx, S.trollsBlood, S.healerFood, S.healOil, S.cortex },
         },
         PALADIN = {
             { key = "holy", name = "Holy", role = "Healer", tab = 1,
                 { "flask", "Flask of Distilled Wisdom", "Flask of Natural Swiftness" }, S.cleric, S.mageblood, S.crit,
-                S.healerFood, S.healOil, S.cortex },
+                S.phalanx, S.trollsBlood, S.healerFood, S.healOil, S.cortex },
             { key = "prot", name = "Protection", role = "Tank", tab = 2,
                 { "flask", "Flask of the Titans" }, S.agi, S.spell,
-                { "elixir", "Elixir of Holy Power" }, S.shadow, S.mageblood, S.str, S.casterFood,
+                { "elixir", "Elixir of Holy Power" }, S.shadow, S.mageblood, S.str, S.casterFood, S.tankDrink,
                 { "weapon", "Shadow Oil", "Brilliant Wizard Oil", "Wizard Oil" }, S.roids, S.ap },
             { key = "ret", name = "Retribution", role = "Melee DPS", tab = 3,
                 { "flask", "Flask of Supreme Power", "Flask of Natural Precision" }, S.agi, S.spell,
@@ -307,7 +319,7 @@ FF.Init("Consumes", function()
                 { "weapon", "Brilliant Wizard Oil", "Wizard Oil", "Elemental Sharpening Stone" }, S.roids, S.ap },
             { key = "resto", name = "Restoration", role = "Healer", tab = 3,
                 { "flask", "Flask of Distilled Wisdom", "Flask of Natural Swiftness" }, S.cleric, S.mageblood, S.crit,
-                S.healerFood, S.healOil, S.cortex },
+                S.phalanx, S.trollsBlood, S.healerFood, S.healOil, S.cortex },
         },
     }
     -- Unknown class: just any flask, food and weapon buff
@@ -350,8 +362,9 @@ FF.Init("Consumes", function()
             pool = { "weapon" }, any = "Any oil, stone or poison counts" },
         buff = { cat = "other", kind = "buff", short = "Buff", title = "Other buff", pool = { "other" } },
         carry = { cat = "other", kind = "carry", short = "Item", title = "Other item (in your bags)", pool = { "other" } },
+        alcohol = { cat = "other", kind = "buff", short = "Drink", title = "Alcohol buff", pool = { "alcohol" } },
     }
-    local TYPE_ORDER = { "flask", "elixir", "food", "weapon", "offhand", "buff", "carry" }
+    local TYPE_ORDER = { "flask", "elixir", "food", "weapon", "offhand", "alcohol", "buff", "carry" }
 
     -- Template -> list lines { t = type, items = { itemID, ... } }
     local function templateLines(spec)
@@ -483,6 +496,11 @@ FF.Init("Consumes", function()
     local function itemCount(id)
         local n = C_Item.GetItemCount(id, false, false, false, false)
         return readable(n) and n or 0
+    end
+    -- Uses left across every stack (an oil has 5 charges per item)
+    local function useCount(id)
+        local n = C_Item.GetItemCount(id, false, true, false, false)
+        return readable(n) and n or itemCount(id)
     end
 
     local function groupHasClass(class)
@@ -784,8 +802,9 @@ FF.Init("Consumes", function()
                                     FF.Tip(self, "Preview - clicking does nothing", name)
                                     return
                                 end
-                                local count = C_Item.GetItemCount(id)
-                                FF.Tip(self, ("%d in bags - click to use"):format(count or 0), name)
+                                local count, uses = itemCount(id), useCount(id)
+                                FF.Tip(self, (uses > count and "%d in bags, %d charges left - click to use"
+                                    or "%d in bags - click to use"):format(count, uses), name)
                             end)
                             b:SetScript("PostClick", function(self, _, down)
                                 if self.sample and not down then
@@ -812,7 +831,7 @@ FF.Init("Consumes", function()
                         b.tex:SetDesaturated(not need)
                         b.tex:SetAlpha(need and 1 or 0.45)
                         b.tick:SetShown(not need)
-                        b.count:SetText(sample and (id % 7 + 2) or itemCount(id))
+                        b.count:SetText(sample and (id % 7 + 2) or useCount(id))
                         b:Show()
                         break
                     end
@@ -1467,6 +1486,19 @@ FF.Init("Consumes", function()
                 end)
             end, "Add another " .. t.title:lower() .. " this line accepts (any one counts)")
             add:SetPoint("TOPRIGHT", x, "TOPLEFT", -4, -1)
+            -- move the line up or down the list
+            local function move(by)
+                local list = editList(spec)
+                local j = i + by
+                if list[j] then
+                    list[i], list[j] = list[j], list[i]
+                    listChanged()
+                end
+            end
+            local down = FF.UI.Button(box, "Down", 44, 18, function() move(1) end, "Move this line down")
+            down:SetPoint("TOPRIGHT", add, "TOPLEFT", -4, 0)
+            local up = FF.UI.Button(box, "Up", 34, 18, function() move(-1) end, "Move this line up")
+            up:SetPoint("TOPRIGHT", down, "TOPLEFT", -4, 0)
             if #entries == 0 then
                 local none = FF.Text(box)
                 none:SetPoint("TOPLEFT", 12, -28)
