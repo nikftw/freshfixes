@@ -890,24 +890,6 @@ FF.Init("Cooldowns", function()
                 d.spell, status))
             return
         end
-        -- Boss fights block add-ons from sending chat (a blocked action): put
-        -- the message in the chat box instead, Enter sends it as your own
-        if lockedDown() then
-            local open = (ChatFrameUtil and ChatFrameUtil.OpenChat) or ChatFrame_OpenChat
-            local text
-            if IsShiftKeyDown() then
-                if IsInGroup() then
-                    text = ("%s %s: %s please%s"):format(IsInRaid() and "/raid" or "/p", d.who, d.spell, status)
-                end
-            else
-                text = ("/w %s %s please%s"):format(d.who, d.spell, status)
-            end
-            if text and open then
-                pcall(open, text)
-                FF.print("Boss fights block add-on chat: press Enter to send the request.")
-            end
-            return
-        end
         -- the global SendChatMessage is only a deprecation fallback on Forever
         local send = (C_ChatInfo and C_ChatInfo.SendChatMessage) or SendChatMessage
         if not send then
