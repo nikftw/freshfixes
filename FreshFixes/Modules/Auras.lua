@@ -782,7 +782,7 @@ FF.Init("Auras", function()
         end
 
         -- Icon (+ glow, stacks), text, countdown text or bar on frame f.
-        -- Used for our rows and, unchanged, for the client's slot frames.
+        -- Used for our rows and, unchanged, for the client's aura frames.
         function P.Build(f, t)
             local size = P.Size()
             local p = {}
@@ -874,8 +874,22 @@ FF.Init("Auras", function()
             return r
         end
 
-        -- Showing alerts stack down from the anchor in list order, so the first
-        -- one always sits on the anchor; rows with nothing up take no space
+        -- Space our own rows take; the client's rows (in boss fights) are
+        -- stacked by the client itself, starting at this frame's bottom.
+        -- One pixel taller: each client container is at least one pixel tall
+        -- and overlaps the one above by a pixel, so empty ones take no room.
+        local block
+        function P.Block()
+            if not block then
+                block = CreateFrame("Frame", nil, P.Anchor())
+                block:SetPoint("TOPLEFT")
+                block:SetSize(1, 1)
+            end
+            return block
+        end
+
+        -- Our showing alerts stack down from the anchor in list order, so the
+        -- first one always sits on the anchor; rows with nothing up take no space
         function P.Reflow()
             local a = P.Anchor()
             local size, y = P.Size(), 0
@@ -884,11 +898,12 @@ FF.Init("Auras", function()
                 if r and r:IsShown() then
                     r:ClearAllPoints()
                     r:SetPoint("TOP", a, "TOP", 0, -y)
-                    if r.parts:IsShown() or (r.live or 0) > 0 then
+                    if r.parts:IsShown() then
                         y = y + size + 6
                     end
                 end
             end
+            P.Block():SetHeight(y + 1)
         end
 
         function P.Layout()
@@ -1171,14 +1186,33 @@ FF.Init("Auras", function()
 
     ---------------------------------------------------------------------------
     -- Client-drawn display (works while auras are secret). One aura container
-    -- per unit token, one slot per trigger and unit, all made out of combat.
+    -- per unit token, one single-frame aura group per trigger and unit, all
+    -- made out of combat. Each container stacks its showing rows itself in
+    -- list order, with no gaps; containers chain down below our own rows.
     ---------------------------------------------------------------------------
     do
-        local holder
         local containers = {} -- [unit] = container, or false when refused
-        local slots = {} -- [slot key] = frame, or false
-        local slotUnit = {} -- [slot key] = unit
-        local slotOn = {} -- [slot key] = true while enabled
+        local slots = {} -- [group key] = first frame, or false
+        local slotUnit = {} -- [group key] = unit
+        local slotOn = {} -- [group key] = true while enabled
+        -- the order containers chain in: you, your target, bosses, then the group
+        local ORDER = { "player", "target", "boss1", "boss2", "boss3", "boss4", "boss5",
+            "party1", "party2", "party3", "party4" }
+        for i = 1, 40 do
+            ORDER[#ORDER + 1] = "raid" .. i
+        end
+
+        local function chain()
+            local prev = P.Block()
+            for _, unit in ipairs(ORDER) do
+                local c = containers[unit]
+                if c then
+                    pcall(c.ClearAllPoints, c)
+                    pcall(c.SetPoint, c, "TOPLEFT", prev, "BOTTOMLEFT", 0, 1)
+                    prev = c
+                end
+            end
+        end
         local built = {} -- [trigger id] = row signature its slots were made for
         local soundIDs = {}
         local pending = false
@@ -1200,18 +1234,18 @@ FF.Init("Auras", function()
             if containers[unit] ~= nil then
                 return containers[unit] or nil
             end
-            if not holder then
-                holder = CreateFrame("Frame", nil, UIParent)
-                holder:SetSize(1, 1)
-                holder:SetPoint("CENTER")
-                holder:SetFrameStrata("HIGH")
-            end
-            local ok, c = pcall(CreateFrame, "AuraContainer", nil, holder, "CustomAuraContainerTemplate")
-            if ok and c and c.AddAuraSlot and pcall(c.SetUnit, c, unit) then
-                pcall(c.SetAllPoints, c, holder)
+            -- anchored to each other, so their secret sizes can't run our scripts
+            local ok, c = pcall(CreateFrame, "AuraContainer", nil, P.Anchor(),
+                "CustomAuraContainerTemplate, DisableUntrustedLayoutScriptsTemplate")
+            if ok and c and c.AddAuraGroup and pcall(c.SetUnit, c, unit) then
+                local L = AnchorUtil
+                pcall(c.SetFlowLayoutAxis, c, L.FlowLayoutAxis.Vertical)
+                pcall(c.SetFlowLayoutAnchorPoint, c, "TOPLEFT")
+                pcall(c.SetFlowLayoutGrowthDirection, c, L.FlowDirection.Right, L.FlowDirection.Down)
                 pcall(c.SetEnabled, c, true)
                 containers[unit] = c
                 okContainer = true
+                chain()
                 return c
             end
             containers[unit] = false
@@ -1307,11 +1341,10 @@ FF.Init("Auras", function()
             return formatter or nil
         end
 
-        -- One-time setup of a client slot frame, run by the client when it makes it
-        local function initSlot(f, t, unit, row)
-            f:ClearAllPoints()
-            f:SetAllPoints(row)
-            f:SetFrameLevel(row:GetFrameLevel() + 2)
+        -- One-time setup of a client frame, run by the client when it makes it;
+        -- the client places it
+        local function initSlot(f, t, unit)
+            f:SetSize(P.Width(), P.Size())
             local host = f
             if t.stacks > 1 then
                 -- everything sits on a bar the client only shows at enough stacks
@@ -1343,20 +1376,14 @@ FF.Init("Auras", function()
                 pcall(f.SetDurationBar, f, p.bar, dir and { direction = dir } or {})
             end
             pcall(f.EnableMouse, f, false)
-            -- the client shows / hides its slot; count them so alerts reflow
-            local function changed(on)
-                row.live = math.max(0, (row.live or 0) + (on and 1 or -1))
-                P.Reflow()
-            end
-            pcall(f.HookScript, f, "OnShow", function() changed(true) end)
-            pcall(f.HookScript, f, "OnHide", function() changed(false) end)
-            local ok, shown = pcall(f.IsShown, f)
-            if ok and shown == true then
-                row.live = (row.live or 0) + 1
-            end
         end
 
-        local function slot(t, unit, row)
+        -- Room each row takes in the client's stack, and where it sits in it
+        local function groupLayout(index)
+            return { elementWidth = P.Width(), elementHeight = P.Size() + 6, layoutIndex = index }
+        end
+
+        local function slot(t, unit, row, index)
             local key = ("%s:%s:%s"):format(t.id, row.sig, unit)
             local f = slots[key]
             if f ~= nil then
@@ -1375,20 +1402,22 @@ FF.Init("Auras", function()
             else
                 filters = { includeSpellIDs = CopyTable(idx[t.id].ids) }
             end
-            local ok, frame = pcall(c.AddAuraSlot, c, key, t.kind == "buff" and "HELPFUL" or "HARMFUL", {
+            local ok = pcall(c.AddAuraGroup, c, key, t.kind == "buff" and "HELPFUL" or "HARMFUL", {
                 initializeFrame = function(fr)
-                    pcall(initSlot, fr, t, unit, row)
+                    pcall(initSlot, fr, t, unit)
                 end,
                 candidateFilters = filters,
+                maxFrameCount = 1,
+                layout = groupLayout(index),
             })
-            slots[key] = ok and frame or false
+            slots[key] = ok and c or false
             slotUnit[key] = unit
-            return key, ok and frame or nil
+            return key, ok and c or nil
         end
 
         local function setOn(key, on)
             local c = containers[slotUnit[key]]
-            if c and (slotOn[key] or false) ~= on and pcall(c.SetAuraSlotEnabled, c, key, on) then
+            if c and (slotOn[key] or false) ~= on and pcall(c.SetAuraGroupEnabled, c, key, on) then
                 slotOn[key] = on or nil
             end
         end
@@ -1396,13 +1425,15 @@ FF.Init("Auras", function()
         local function buildSlots()
             local want = {}
             wipe(built)
-            for _, t in ipairs(db.triggers) do
+            for index, t in ipairs(db.triggers) do
                 if P.Drawable(t) and (not t.enc or FF.InRaidInstance()) then
                     local row = P.Row(t)
                     for _, unit in ipairs(P.SlotUnits(t)) do
-                        local key, f = slot(t, unit, row)
-                        if f then
+                        local key, c = slot(t, unit, row, index)
+                        if c then
                             want[key] = true
+                            -- list order may have changed since it was made
+                            pcall(c.SetAuraGroupLayout, c, key, groupLayout(index))
                             setOn(key, true)
                             built[t.id] = row.sig
                         end
