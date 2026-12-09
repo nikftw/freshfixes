@@ -74,7 +74,8 @@ FF.Init("Cooldowns", function()
         { "Recklessness", 1800, 1719 }, { "Challenging Shout", 600, 1161 }, { "Challenging Roar", 600, 5209 },
         { "Divine Shield", 300, 642 }, { "Ice Block", 300, 11958 }, { "Evocation", 480, 12051 },
         { "Tranquilizing Shot", 20, 19801 },
-        -- Druid: Barkskin 22812 (1 min), Frenzied Regeneration 22842 (3 min)
+        -- Druid: Barkskin 22812 (1 min, every druid), Frenzied Regeneration
+        -- 22842 (3 min, shown when their raid role is Tank)
         { "Barkskin", 60, 22812 }, { "Frenzied Regeneration", 180, 22842 },
         -- Totems (wowhead.com/forever): Mana Tide 16190/17354/17359 (13 s, 5 min
         -- cd, above); Grounding 8177 (45 s, 15 s cd). No cooldown, 5 min totems
@@ -410,6 +411,14 @@ FF.Init("Cooldowns", function()
         WARRIOR = { "Shield Wall", "Challenging Shout", "Retaliation", "Recklessness" },
         MAGE = { "Evocation" },
     }
+    -- Shown only for players whose raid role is Tank
+    local TANK_ONLY = { ["Frenzied Regeneration"] = true }
+    local function isTank(m)
+        local u = m and m.key and FF.UnitByKey(m.key)
+        local role = u and UnitGroupRolesAssigned and UnitGroupRolesAssigned(u)
+        return readable(role) and role == "TANK" or false
+    end
+
     local function seedRoster()
         if not (active() and IsInGroup()) then
             return
@@ -960,7 +969,8 @@ FF.Init("Cooldowns", function()
         local list = {}
         for _, m in pairs(data()) do
             for spell, ready in pairs(m.spells) do
-                if tracked[spell] and not db.off[spell] and (not db.onlyOnCooldown or ready > now) then
+                if tracked[spell] and not db.off[spell] and (not db.onlyOnCooldown or ready > now)
+                    and (not TANK_ONLY[spell] or isTank(m)) then
                     list[#list + 1] = { m = m, spell = spell, left = math.max(0, ready - now) }
                 end
             end
