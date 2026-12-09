@@ -834,11 +834,6 @@ FF.Init("Blessings", function()
     -- Auto-assign (assignment panel only — not in settings)
     ---------------------------------------------------------------------------
     do
-        -- Forever: no Sanctuary (was 6). Prefer Kings / Might / Wisdom / Light.
-        local PRIO = {
-            { 3, 2, 5 }, { 3, 2, 5 }, { 3, 1, 5 }, { 3, 1, 2, 5 }, { 3, 1, 2, 5 },
-            { 3, 2, 1, 5 }, { 3, 1, 5 }, { 3, 1, 5 }, { 3, 1, 2, 5 },
-        }
         local PREFER = { [1] = 1, [2] = 3, [6] = 2, [3] = 2 } -- paladin spec → preferred blessing
         -- 1 Wisdom, 2 Might. Hybrids report talent-tab preference via FFIXES "B" (Q / N1|N2).
         local CASTER = { PRIEST = true, MAGE = true, WARLOCK = true }
@@ -875,10 +870,12 @@ FF.Init("Blessings", function()
 
         -- [canonicalKey] = 1|2 from Fresh Fixes peers (and self). Filled by Auto Q/N.
         local needByKey = {}
+        local tabByKey = {} -- [canonicalKey] = primary talent tab (1-3), same source
 
         local function reportNeed()
             if not IsInGroup() then return end
             FF.Send("B", "N" .. myNeedBless(), "GROUP")
+            FF.Send("B", "T" .. mySpec(), "GROUP")
         end
 
         -- FFIXES "B": s<0-3> pala talent tab · Q ask preferred Wis/Might · N1|N2 reply
@@ -891,6 +888,11 @@ FF.Init("Blessings", function()
             local need = payload:match("^N([12])$")
             if need and key then
                 needByKey[FF.CanonicalKey(key)] = tonumber(need)
+                return
+            end
+            local tab = payload:match("^T([1-3])$")
+            if tab and key then
+                tabByKey[FF.CanonicalKey(key)] = tonumber(tab)
                 return
             end
             local sender, su = resolve(display)
@@ -932,182 +934,178 @@ FF.Init("Blessings", function()
             end
         end
 
-        -- 3+ paladins: classic one-blessing-per-class.
-        local function autoClassic(list)
-            local plan = {}
-            for _, n in ipairs(list) do plan[n] = {} end
-            for c = 1, MAXC do
-                local used = {}
-                for _, b in ipairs(PRIO[c]) do
-                    local best, score
-                    for _, n in ipairs(list) do
-                        local p = pals[n]
-                        if not used[n] and p.ranks and p.ranks[b] then
-                            local s = p.ranks[b] + ((p.spec or 0) == PREFER[b] and 100 or 0)
-                            if not score or s > score then best, score = n, s end
-                        end
-                    end
-                    if best then
-                        used[best] = true
-                        plan[best][c] = b
-                    end
-                end
-            end
-            return plan
-        end
+        -- Auto-assign: how much each blessing is worth to each kind of player
+        -- (rough level-60 value: Kings +10% stats, Might ~185 melee attack power,
+        -- Wisdom ~33 mana per 5 s, Light more healing taken). A paladin's own
+        -- talents make their matching blessing 15% better.
+        local WORTH = {
+            TANK     = { [1] = 0,  [2] = 6,  [3] = 10, [5] = 4 },
+            PALTANK  = { [1] = 8,  [2] = 3,  [3] = 10, [5] = 4 }, -- Prot paladins run on mana
+            MELEE    = { [1] = 0,  [2] = 10, [3] = 8,  [5] = 1 },
+            HYBMELEE = { [1] = 6,  [2] = 10, [3] = 8,  [5] = 1 }, -- Ret, Enhancement: mana too
+            HUNTER   = { [1] = 7,  [2] = 2,  [3] = 9,  [5] = 1 }, -- Might is melee only
+            CASTER   = { [1] = 9,  [2] = 0,  [3] = 8,  [5] = 1 },
+            WARLOCK  = { [1] = 6,  [2] = 0,  [3] = 9,  [5] = 1 },
+            HEALER   = { [1] = 10, [2] = 0,  [3] = 8,  [5] = 5 },
+        }
+        -- A class with nobody in the group is planned for its usual player
+        local CLASS_KIND = { "MELEE", "MELEE", "HEALER", "HEALER", "HYBMELEE", "HUNTER", "CASTER", "WARLOCK", "HEALER" }
+        local AUTO_BLESS = { 1, 2, 3, 5 }
+        local INDIV_COST = 2 -- an individual blessing must be a real gain to be worth casting
 
-        -- 1–2 paladins: Kings + Might/Wisdom by player specs, with individuals for the odd ones out.
-        local function autoSmart(list)
-            local plan = {}
-            for _, n in ipairs(list) do plan[n] = {} end
-
-            -- Pick Kings paladin (Holy preferred, then highest Kings rank).
-            local kingsPal, otherPal
-            if #list == 1 then
-                kingsPal = list[1]
+        local function kindOf(u)
+            local class = unitClass(u)
+            local role = UnitGroupRolesAssigned(u)
+            local tab
+            if UnitIsUnit(u, "player") then
+                tab = mySpec()
             else
-                local best, score
-                for _, n in ipairs(list) do
-                    if palKnows(n, 3) then
-                        local p = pals[n]
-                        local s = (p.ranks[3] or 0) + ((p.spec or 0) == 1 and 100 or 0) + ((p.spec or 0) == 2 and 40 or 0)
-                        if not score or s > score then best, score = n, s end
-                    end
-                end
-                kingsPal = best or list[1]
-                otherPal = list[1] == kingsPal and list[2] or list[1]
-                if not palKnows(otherPal, 1) and not palKnows(otherPal, 2) then
-                    -- Swap if the "other" can't do Wis/Might but kingsPal can.
-                    if palKnows(kingsPal, 1) or palKnows(kingsPal, 2) then
-                        kingsPal, otherPal = otherPal, kingsPal
-                    end
+                local key = FF.UnitKey(u)
+                tab = key and tabByKey[FF.CanonicalKey(key)]
+                if not tab and class == "PALADIN" then
+                    local p = pals[unitName(u) or ""]
+                    tab = p and p.spec
                 end
             end
-
-            -- Every class, present or not, so the plan is ready before anyone joins
-            for c = 1, MAXC do
-                local members = classMembers(c)
-                local nMight, nWis = 0, 0
-                for _, m in ipairs(members) do
-                    if unitNeedBless(m.unit) == 2 then nMight = nMight + 1 else nWis = nWis + 1 end
-                end
-                if #members == 0 then -- nobody here: the class's usual need
-                    local cls = CLASS[c]
-                    if PHYSICAL[cls] or cls == "PALADIN" then nMight = 1 else nWis = 1 end
-                end
-                local majority = nMight >= nWis and 2 or 1 -- Might or Wisdom
-                local minority = majority == 2 and 1 or 2
-
-                if #list == 1 then
-                    -- Solo: one blessing per player, so the class gets what most
-                    -- of it needs; individuals cover only the ones it doesn't fit.
-                    local p = list[1]
-                    if palKnows(p, majority) then
-                        plan[p][c] = majority
-                    elseif palKnows(p, minority) then
-                        plan[p][c] = minority
-                    else
-                        for _, b in ipairs(PRIO[c]) do
-                            if palKnows(p, b) then plan[p][c] = b; break end
-                        end
-                    end
-                elseif kingsPal and palKnows(kingsPal, 3) then
-                    plan[kingsPal][c] = 3
-                elseif kingsPal then
-                    -- No Kings: fall back to class priority on the sole / kings slot.
-                    for _, b in ipairs(PRIO[c]) do
-                        if palKnows(kingsPal, b) then plan[kingsPal][c] = b; break end
-                    end
-                end
-
-                if otherPal then
-                    if palKnows(otherPal, majority) then
-                        plan[otherPal][c] = majority
-                    elseif palKnows(otherPal, minority) then
-                        plan[otherPal][c] = minority
-                        majority, minority = minority, majority
-                    else
-                        for _, b in ipairs(PRIO[c]) do
-                            if b ~= 3 and palKnows(otherPal, b) then plan[otherPal][c] = b; break end
-                        end
-                    end
-                elseif kingsPal and plan[kingsPal][c] == 3 then
-                    -- Solo pally on Kings: class stays Kings; individuals cover Might/Wisdom below.
-                elseif kingsPal and not plan[kingsPal][c] then
-                    if palKnows(kingsPal, majority) then plan[kingsPal][c] = majority
-                    else
-                        for _, b in ipairs(PRIO[c]) do
-                            if palKnows(kingsPal, b) then plan[kingsPal][c] = b; break end
-                        end
-                    end
-                end
+            if tab == 0 then tab = nil end
+            local need = unitNeedBless(u)
+            if class == "WARRIOR" then return (role == "TANK" or tab == 3) and "TANK" or "MELEE" end
+            if class == "ROGUE" then return "MELEE" end
+            if class == "MAGE" then return "CASTER" end
+            if class == "WARLOCK" then return "WARLOCK" end
+            if class == "HUNTER" then return "HUNTER" end
+            if class == "DRUID" and role == "TANK" then return "TANK" end
+            if class == "PALADIN" and (role == "TANK" or tab == 2) then return "PALTANK" end
+            if role == "HEALER" then return "HEALER" end
+            if class == "PRIEST" then return tab == 3 and "CASTER" or "HEALER" end
+            if class == "DRUID" then
+                if tab == 1 then return "CASTER" end
+                if tab == 2 then return "MELEE" end
+                if tab == 3 then return "HEALER" end
+                return need == 2 and "MELEE" or "HEALER"
             end
-
-            return plan, kingsPal, otherPal
+            if class == "SHAMAN" then
+                if tab == 1 then return "CASTER" end
+                if tab == 2 then return "HYBMELEE" end
+                if tab == 3 then return "HEALER" end
+                return need == 2 and "HYBMELEE" or "HEALER"
+            end
+            if class == "PALADIN" then
+                if tab == 3 then return "HYBMELEE" end
+                if tab == 1 then return "HEALER" end
+                return need == 2 and "HYBMELEE" or "HEALER"
+            end
+            return need == 2 and "MELEE" or "CASTER"
         end
 
-        local function applySmartIndividuals(list, plan, kingsPal, otherPal)
-            -- Clear old individuals for pals we can edit, then set new ones.
-            for _, n in ipairs(list) do
-                if canEdit(n) then clearNormalsQuiet(n) end
+        local function worth(n, b, kind)
+            local v = WORTH[kind][b] or 0
+            if v == 0 then return 0 end -- no use to them: not worth a cast
+            local p = pals[n]
+            if p and (p.spec or 0) == PREFER[b] then v = v * 1.15 end
+            return v + (p and p.ranks and p.ranks[b] or 0) * 0.01 -- higher rank breaks ties
+        end
+        -- One player's total from give[i] = blessing paladin i casts on them
+        -- (the same blessing twice only counts once).
+        local function received(list, kind, give)
+            local best = {}
+            for i, n in ipairs(list) do
+                local b = give[i]
+                if b and b > 0 then
+                    local v = worth(n, b, kind)
+                    if not best[b] or v > best[b] then best[b] = v end
+                end
             end
-            for c = 1, MAXC do
-                local members = classMembers(c)
-                if #members == 0 then -- skip
-                else
-                    local classBless = {}
-                    for _, n in ipairs(list) do classBless[n] = plan[n] and plan[n][c] or 0 end
-
-                    for _, m in ipairs(members) do
-                        local need = unitNeedBless(m.unit) -- 1 Wis or 2 Might
-                        if #list == 1 then
-                            local pal = list[1]
-                            local cb = classBless[pal] or 0
-                            -- Solo: Kings (or other) as class; individual for Might/Wisdom when different.
-                            if canEdit(pal) and palKnows(pal, need) and need ~= cb then
-                                setNormal(pal, c, m.name, need, true)
-                            end
-                        else
-                            -- Duo: Kings from kingsPal, Wis/Might class from otherPal.
-                            -- Individual when this player needs the opposite of otherPal's class bless.
-                            local secondary = otherPal and classBless[otherPal] or 0
-                            local giver = otherPal
-                            if giver and canEdit(giver) and need ~= secondary and palKnows(giver, need) then
-                                setNormal(giver, c, m.name, need, true)
-                            elseif kingsPal and canEdit(kingsPal) and need ~= (classBless[kingsPal] or 0)
-                                and need ~= secondary and palKnows(kingsPal, need) then
-                                -- Fallback if other can't cover.
-                                setNormal(kingsPal, c, m.name, need, true)
-                            end
+            local sum = 0
+            for _, v in pairs(best) do sum = sum + v end
+            return sum
+        end
+        -- Best total for one player given the class plan g, allowing one
+        -- individual blessing in place of a paladin's class blessing.
+        local function withIndiv(list, kind, g)
+            local total = received(list, kind, g)
+            local bi, bb
+            for i, n in ipairs(list) do
+                if canEdit(n) then
+                    local was = g[i]
+                    for _, b in ipairs(AUTO_BLESS) do
+                        if b ~= was and palKnows(n, b) then
+                            g[i] = b
+                            local v = received(list, kind, g) - INDIV_COST
+                            if v > total + 0.001 then total, bi, bb = v, i, b end
                         end
+                    end
+                    g[i] = was
+                end
+            end
+            return total, bi, bb
+        end
+        -- Every way to give each paladin a different class blessing (or none),
+        -- scored over the class's players with their best individual; the top
+        -- plan and the individuals it relies on.
+        local function solveClass(list, c, members)
+            local kinds = {}
+            if #members == 0 then
+                kinds[CLASS_KIND[c]] = 1
+            else
+                for _, m in ipairs(members) do
+                    local k = kindOf(m.unit)
+                    kinds[k] = (kinds[k] or 0) + 1
+                end
+            end
+            local g, used, bestScore, bestG = {}, {}, nil, nil
+            local function try(i)
+                if i > #list then
+                    local s = 0
+                    for k, cnt in pairs(kinds) do s = s + cnt * (withIndiv(list, k, g)) end
+                    if not bestScore or s > bestScore + 0.001 then
+                        bestScore, bestG = s, { unpack(g, 1, #list) }
+                    end
+                    return
+                end
+                local n = list[i]
+                if not canEdit(n) then -- keeps what it has
+                    g[i] = tonumber((assign[n] or {})[c]) or 0
+                    return try(i + 1)
+                end
+                g[i] = 0 -- nothing first, so a blessing nobody gains from loses the tie
+                try(i + 1)
+                for _, b in ipairs(AUTO_BLESS) do
+                    if not used[b] and palKnows(n, b) then
+                        used[b], g[i] = true, b
+                        try(i + 1)
+                        used[b] = nil
                     end
                 end
             end
+            try(1)
+            local indiv = {}
+            for _, m in ipairs(members) do
+                local _, bi, bb = withIndiv(list, kindOf(m.unit), bestG)
+                if bi then indiv[#indiv + 1] = { pal = list[bi], name = m.name, b = bb } end
+            end
+            return bestG, indiv
         end
 
         local autoBusy = false
-        local function finishAuto(list, smart)
-            local plan, kingsPal, otherPal
-            if smart then
-                plan, kingsPal, otherPal = autoSmart(list)
-            else
-                plan = autoClassic(list)
+        local function finishAuto(list)
+            local skipped, nIndiv = 0, 0
+            for _, n in ipairs(list) do
+                if canEdit(n) then clearNormalsQuiet(n) else skipped = skipped + 1 end
             end
-
-            local skipped = 0
-            for n, a in pairs(plan) do
-                if canEdit(n) then
-                    for c = 1, MAXC do setAssign(n, c, a[c] or 0) end
-                else
-                    skipped = skipped + 1
+            for c = 1, MAXC do
+                local plan, indiv = solveClass(list, c, classMembers(c))
+                for i, n in ipairs(list) do
+                    if canEdit(n) then setAssign(n, c, plan[i] or 0) end
                 end
-            end
-            if smart then
-                applySmartIndividuals(list, plan, kingsPal, otherPal)
+                for _, x in ipairs(indiv) do
+                    setNormal(x.pal, c, x.name, x.b, true)
+                    nIndiv = nIndiv + 1
+                end
             end
             FF.print(skipped > 0
                 and ("Assigned; %d paladin(s) skipped (need lead/assist or Free Assignment)"):format(skipped)
-                or (smart and "Blessings assigned (smart: class + individuals by talent)" or "Blessings assigned"))
+                or ("Blessings assigned (%d individual)"):format(nIndiv))
             changed()
             autoBusy = false
         end
@@ -1122,21 +1120,21 @@ FF.Init("Blessings", function()
             local list = activePals()
             if #list == 0 then FF.print("No paladins found") return end
 
-            local smart = #list <= 2
             wipe(needByKey)
+            wipe(tabByKey)
             local myKey = FF.UnitKey("player")
             if myKey then needByKey[FF.CanonicalKey(myKey)] = myNeedBless() end
 
-            -- Smart Auto: ask Fresh Fixes peers for talent-tab Wis/Might, then assign.
-            if smart and IsInGroup() then
+            -- Ask Fresh Fixes peers for their talents first, then assign.
+            if IsInGroup() then
                 autoBusy = true
                 FF.Send("B", "Q", "GROUP")
                 C_Timer.After(0.55, function()
-                    finishAuto(list, true)
+                    finishAuto(list)
                 end)
                 return
             end
-            finishAuto(list, smart)
+            finishAuto(list)
         end
 
         function M.Clear()
