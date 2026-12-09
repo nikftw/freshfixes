@@ -110,13 +110,21 @@ FF.Init("Cooldowns", function()
     -- cooldowns, short ones and situational totems start off (once; your own
     -- ticks stick afterwards)
     if not db.offSeed then
-        for _, n in ipairs({ "Reincarnation", "Contingency Plan", "Divine Grace", "Last Stand", "Retaliation",
-            "Recklessness", "Divine Shield", "Ice Block", "Evocation", "Tranquilizing Shot" }) do
+        for _, n in ipairs({ "Contingency Plan", "Divine Grace", "Retaliation",
+            "Recklessness", "Evocation", "Tranquilizing Shot" }) do
             if db.off[n] == nil then
                 db.off[n] = true
             end
         end
         db.offSeed = true
+    end
+    -- Reincarnation, Last Stand, Divine Shield and Ice Block are now on by
+    -- default; saves that turned them off with the old seed get them back (once)
+    if not db.offSeed2 then
+        for _, n in ipairs({ "Reincarnation", "Last Stand", "Divine Shield", "Ice Block" }) do
+            db.off[n] = nil
+        end
+        db.offSeed2 = true
     end
     -- Tremor Totem starts off too (once; ticking it back on sticks)
     if not db.tremorSeed then
