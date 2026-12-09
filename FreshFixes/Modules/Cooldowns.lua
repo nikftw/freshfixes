@@ -44,14 +44,20 @@ FF.Init("Cooldowns", function()
         -- the optional icon-button display
         btnShow = false, btnLocked = true, btnSize = 36, btnPerRow = 6, btnGrow = "RIGHT",
         btnNames = true, btnClick = true,
+        btnMode = "grouped", -- "grouped": one button per spell; "individual": one per player and spell
     })
     db.off = db.off or {} -- [spell] = true: not shown
     -- [spell] = true: has a button (its own list, separate from the bars' db.off)
     db.btnSpells = db.btnSpells or {
-        ["Rebirth"] = true, ["Soulstone Resurrection"] = true, ["Innervate"] = true, ["Mana Tide Totem"] = true,
-        ["Tranquility"] = true, ["Power Infusion"] = true, ["Divine Intervention"] = true, ["Lay on Hands"] = true,
-        ["Blessing of Protection"] = true,
+        ["Innervate"] = true, ["Mana Tide Totem"] = true, ["Power Infusion"] = true, ["Blessing of Protection"] = true,
     }
+    -- These no longer get a button by default (once; ticking them back on sticks)
+    if not db.btnSeed then
+        for _, n in ipairs({ "Rebirth", "Soulstone Resurrection", "Divine Intervention", "Tranquility", "Lay on Hands" }) do
+            db.btnSpells[n] = nil
+        end
+        db.btnSeed = true
+    end
     db.extra = db.extra or {} -- [spell name] = cooldown seconds (user additions)
 
     -- Checked against Wowhead's Forever spell database (Dec 2026). Order = priority.
@@ -1051,8 +1057,6 @@ FF.Init("Cooldowns", function()
         end
         if #lines == 0 then
             lines[1] = { text = FF.Hex(FF.C.muted) .. "Nobody in the group has it|r" }
-        elseif db.btnClick then
-            lines[#lines + 1] = { text = FF.Hex(FF.C.muted) .. "Click: whisper " .. d.who .. ". Shift-click: ask the group.|r" }
         end
         FF.TipRich(b, d.spell, lines)
     end
@@ -1120,7 +1124,7 @@ FF.Init("Cooldowns", function()
         bwin:RegisterForDrag("LeftButton")
         bwin:SetScript("OnDragStart", startBtnMove)
         bwin:SetScript("OnDragStop", saveBtnPos)
-        FF.RestorePosition(bwin, "CDButtons", "CENTER", 0, -200)
+        FF.RestorePosition(bwin, "CDButtons", "CENTER", 0, 0)
         bwin.shade = bwin:CreateTexture(nil, "BACKGROUND", nil, -8) -- only while unlocked
         bwin.shade:SetPoint("TOPLEFT", -2, 2)
         bwin.shade:SetPoint("BOTTOMRIGHT", 2, -2)
@@ -1159,8 +1163,12 @@ FF.Init("Cooldowns", function()
         for _, spell in ipairs(order) do
             if db.btnSpells[spell] then
                 local list = holders(spell, now)
+                if db.btnMode == "individual" and #list > 0 then
+                    for _, h in ipairs(list) do -- one button per player with it
+                        shown[#shown + 1] = { spell = spell, list = { h } }
+                    end
                 -- unlocked: every chosen spell, so the full layout can be placed
-                if #list > 0 or not db.btnLocked then
+                elseif #list > 0 or not db.btnLocked then
                     shown[#shown + 1] = { spell = spell, list = list }
                 end
             end
@@ -1251,7 +1259,7 @@ FF.Init("Cooldowns", function()
                 b.icon:SetDesaturated(not first)
                 b.icon:SetAlpha(first and 1 or 0.35)
                 b.timer:SetText("")
-                b.count:SetText(ready > 0 and tostring(ready) or "")
+                b.count:SetText(ready > 0 and db.btnMode ~= "individual" and tostring(ready) or "")
             end
             if db.btnNames and totem then
                 b.label:SetText(best and FF.ClassColor(best.m.class, shownName(best.m))
@@ -1696,6 +1704,9 @@ FF.Init("Cooldowns", function()
         L:Slider("Icon size", db, "btnSize", 20, 64, 2, { dep = bon, onChange = M.Refresh })
         L:Slider("Buttons per row", db, "btnPerRow", 1, 20, 1, { dep = bon, onChange = M.Refresh,
             tip = "Per column when growing vertically" })
+        L:Select("Show", db, "btnMode", { { "grouped", "Grouped: one button per spell" },
+            { "individual", "Individual: one per player" } }, { dep = bon, onChange = M.Refresh, width = 220,
+            tip = "Grouped: one button per spell with how many have it ready. Individual: a button for each player's cooldown." })
         L:Select("Grow", db, "btnGrow", { { "RIGHT", "Horizontally" }, { "DOWN", "Vertically" } }, { dep = bon, onChange = M.Refresh })
         L:Toggle("Show who has it", db, "btnNames", { dep = bon, onChange = M.Refresh,
             tip = "Name under the icon: the first player with it ready, or (grey) whoever gets it back first" })
