@@ -300,6 +300,40 @@ FF.Init("Cooldowns", function()
         return (db.show or db.btnShow) and (db.openWorld or FF.InGroupContent())
     end
 
+    -- Cooldowns every level-60 member of a class has (no talents, races or
+    -- books), listed as ready until a report or a seen cast says otherwise, so
+    -- players without an add-on show up before their first cast.
+    local CLASS_BASE = {
+        DRUID = { "Rebirth", "Innervate", "Tranquility", "Challenging Roar" },
+        SHAMAN = { "Reincarnation", "Grounding Totem", "Tremor Totem", "Poison Cleansing Totem",
+            "Disease Cleansing Totem", "Nature Resistance Totem" },
+        PALADIN = { "Divine Intervention", "Lay on Hands", "Blessing of Protection", "Divine Shield" },
+        WARLOCK = { "Soulstone Resurrection" },
+        WARRIOR = { "Shield Wall", "Challenging Shout", "Retaliation", "Recklessness" },
+        MAGE = { "Evocation" },
+    }
+    local function seedRoster()
+        if not (active() and IsInGroup()) then
+            return
+        end
+        for _, u in ipairs(FF.GroupUnits()) do
+            local _, class = UnitClass(u)
+            local list = readable(class) and CLASS_BASE[class]
+            local display, key = FF.UnitIdentity(u)
+            if list and key and not UnitIsUnit(u, "player") then
+                local m, spells = members[slot(key)], {}
+                for _, spell in ipairs(list) do
+                    if tracked[spell] and not (m and m.spells[spell]) then
+                        spells[spell] = 0
+                    end
+                end
+                if next(spells) then
+                    record(key, display, spells, nil, u)
+                end
+            end
+        end
+    end
+
     FF.OnComm("D", function(payload, channel, display, key)
         if channel == "WHISPER" or channel == "GUILD" or not active() then
             return
@@ -450,6 +484,7 @@ FF.Init("Cooldowns", function()
         if active() and IsInGroup() then
             FF.Send("D", "Q", "GROUP")
             announceHave()
+            seedRoster()
         elseif not active() then
             wipe(members)
         end
@@ -462,6 +497,7 @@ FF.Init("Cooldowns", function()
             wipe(members)
         elseif IsInGroup() then
             FF.Send("D", "Q", "GROUP")
+            seedRoster()
         end
         M.Refresh()
     end)
@@ -592,6 +628,7 @@ FF.Init("Cooldowns", function()
             end
             if on and inGroup then
                 announceHave()
+                seedRoster()
             end
             wasInGroup = inGroup
             M.Refresh()
