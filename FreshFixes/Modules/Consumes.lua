@@ -744,7 +744,7 @@ FF.Init("Consumes", function()
         if not bar then
             bar = CreateFrame("Frame", "FreshFixesConsumeBar", UIParent)
             bar:SetSize(10, 40)
-            FF.RestorePosition(bar, "ConsumeBar", "CENTER", 0, 160)
+            FF.RestorePosition(bar, "ConsumeBar", "CENTER", 0, 260)
             bar:SetMovable(true)
             bar:SetClampedToScreen(true)
             -- Unlocked: a handle over the buttons drags the bar (they can't be clicked then)
@@ -796,22 +796,29 @@ FF.Init("Consumes", function()
                                 if not db.barTips then
                                     return
                                 end
+                                -- the game's own item tooltip, plus what you carry
                                 local id = self.itemID
-                                local name = C_Item.GetItemNameByID(id) or ("Item " .. tostring(id))
+                                GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
+                                GameTooltip:SetItemByID(id)
                                 if self.sample then
-                                    FF.Tip(self, "Preview - clicking does nothing", name)
-                                    return
+                                    GameTooltip:AddLine("Preview - clicking does nothing", 0.6, 0.6, 0.6)
+                                else
+                                    local count, uses = itemCount(id), useCount(id)
+                                    GameTooltip:AddLine((uses > count and "%d in bags, %d charges left - click to use"
+                                        or "%d in bags - click to use"):format(count, uses), 0.4, 0.8, 1)
                                 end
-                                local count, uses = itemCount(id), useCount(id)
-                                FF.Tip(self, (uses > count and "%d in bags, %d charges left - click to use"
-                                    or "%d in bags - click to use"):format(count, uses), name)
+                                GameTooltip:Show()
                             end)
                             b:SetScript("PostClick", function(self, _, down)
                                 if self.sample and not down then
                                     FF.print("Preview: this would use " .. itemName(self.itemID))
                                 end
                             end)
-                            b:SetScript("OnLeave", FF.HideTip)
+                            b:SetScript("OnLeave", function(self)
+                                if GameTooltip:IsOwned(self) then
+                                    GameTooltip:Hide()
+                                end
+                            end)
                             bar.buttons[n] = b
                         end
                         b.itemID, b.sample = id, sample

@@ -10,7 +10,10 @@ local readable = FF.readable
 
 C_ChatInfo.RegisterAddonMessagePrefix(PREFIX)
 
-local send = C_ChatInfo.SendAddonMessageLogged or C_ChatInfo.SendAddonMessage
+-- Plain addon messages: the "Logged" kind never reached anyone on Forever
+-- (guild status, raid cooldowns and raid checks got no replies), while
+-- Blessings' plain messages do. Both kinds are still received.
+local send = C_ChatInfo.SendAddonMessage or C_ChatInfo.SendAddonMessageLogged
 local Result = Enum.SendAddonMessageResult
 
 ---------------------------------------------------------------------------
