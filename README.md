@@ -28,7 +28,7 @@ Or from this repo: `python tools/sync.py` mirrors into that path. `/ff` opens se
 | **Co-Tank Frame** | Small clickable frame for the other tank. |
 | **Summons** | Ritual of Summoning announcements and a `123` summon queue. |
 | **Resurrections** | Post-boss bars for who is rezing whom, plus your own res announce. |
-| **Drop Cheapest** | On-screen junk icons with vendor price; click or `/ff drop` to delete (greys first). |
+| **Marker Wheels** | Double-click a mob for a wheel of raid markers, Ctrl+double-click the ground for world markers; keybindings work in combat. `/ff marks` |
 | **Blessings** | PallyPower-compatible blessing assignments and a click-to-buff helper. |
 | **Auto-mark NPCs** | Mark mobs by NPC ID while hovering with a modifier key held. |
 | **Waypoints** | In-world waypoint for the current RestedXP guide step (`/ff way`). |

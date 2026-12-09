@@ -39,7 +39,7 @@ Modules\Summon.lua
 Modules\Resurrect.lua
 Modules\Waypoints.lua
 Modules\Guild.lua
-Modules\DropCheapest.lua
+Modules\Marks.lua
 Modules\DebuffTracker.lua
 Modules\NpcMarks.lua
 Modules\Blessings.lua

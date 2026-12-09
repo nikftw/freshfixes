@@ -1,0 +1,5 @@
+<Bindings>
+    <Binding name="CLICK FreshFixesMarksMouseover:LeftButton" header="FRESHFIXES" />
+    <Binding name="CLICK FreshFixesMarksToggle:LeftButton" />
+    <Binding name="CLICK FreshFixesMarksWorldToggle:LeftButton" />
+</Bindings>
