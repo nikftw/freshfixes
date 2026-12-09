@@ -329,9 +329,13 @@ end, "list modules, or 'modules <name> on|off'")
 ---------------------------------------------------------------------------
 -- Boot
 ---------------------------------------------------------------------------
--- Saved settings from before this format number are dropped and every
--- module starts from its defaults. Raise it only when old saves must go.
-local SAVE_FORMAT = 1
+-- Saved settings follow the major version in the .toc (## Version): a save
+-- from another major version is dropped and every module starts from its
+-- defaults. Minor and patch bumps (0.7.0 -> 0.7.1 -> 0.8.0) never reset.
+-- To make everyone start fresh, bump the major version (0.x -> 1.0.0).
+-- The stored number is major + 1, so 0.x saves (stored as 1 since 0.7.0)
+-- stay current.
+local SAVE_FORMAT = (tonumber(tostring(FF.version or ""):match("^(%d+)")) or 0) + 1
 
 local function onLoaded(event, name)
     if name ~= ADDON then
