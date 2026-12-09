@@ -130,6 +130,7 @@ FF.Init("DebuffTracker", function()
     local db = FF.DB("debufftracker", {
         locked = true,
         showDuration = true,
+        goodTint = true, -- green over a full-strength debuff (off: its own colours)
         iconSize = 28,
         textSize = 12,
     })
@@ -438,6 +439,7 @@ FF.Init("DebuffTracker", function()
         f.Icon:SetTexCoord(ZOOM, 1 - ZOOM, ZOOM, 1 - ZOOM)
         f.tint = f:CreateTexture(nil, "OVERLAY")
         f.tint:SetAllPoints()
+        f.ffGood = layer.kind == "good" -- its tint follows the green-tint setting
         if layer.kind == "good" then
             f.tint:SetColorTexture(0.15, 0.9, 0.2, 0.35)
         else
@@ -458,6 +460,8 @@ FF.Init("DebuffTracker", function()
             bar.tint = bar:CreateTexture(nil, "OVERLAY")
             bar.tint:SetAllPoints()
             bar.tint:SetColorTexture(0.15, 0.9, 0.2, 0.35)
+            bar.tint:SetShown(db.goodTint and true or false)
+            f.ffBar = bar
             bar:Hide()
             pcall(f.SetApplicationBar, f, bar, { minApplications = layer.stacks, maxApplications = layer.stacks })
         end
@@ -506,7 +510,7 @@ FF.Init("DebuffTracker", function()
 
     -- Fonts and duration visibility of a slot frame; waits for the end of combat.
     local function styleSlot(f, size)
-        local sig = size .. ":" .. durSize() .. ":" .. tostring(db.showDuration)
+        local sig = size .. ":" .. durSize() .. ":" .. tostring(db.showDuration) .. ":" .. tostring(db.goodTint)
         if styled[f] == sig then
             return
         end
@@ -518,6 +522,13 @@ FF.Init("DebuffTracker", function()
             applyDurFont(f.Count, math.max(8, math.floor(size * 0.38)))
             applyDurFont(f.Timer)
             f.Timer:SetShown(db.showDuration and true or false)
+            local green = db.goodTint and true or false
+            if f.ffGood then
+                f.tint:SetShown(green)
+            end
+            if f.ffBar then
+                f.ffBar.tint:SetShown(green)
+            end
         end) then
             styled[f] = sig
         end
@@ -544,7 +555,7 @@ FF.Init("DebuffTracker", function()
             b.tex:SetVertexColor(1, 0.35, 0.35, 1)
             b.overlay:SetColorTexture(0.9, 0.15, 0.1, 0.3)
         end
-        b.overlay:Show()
+        b.overlay:SetShown(not st.best or db.goodTint)
         b.dur:SetText(db.showDuration and durText(st.expires) or "")
     end
 
@@ -805,6 +816,12 @@ FF.Init("DebuffTracker", function()
             },
         })
         L:Toggle("Show duration text", db, "showDuration", {
+            onChange = function()
+                M.Apply()
+            end,
+        })
+        L:Toggle("Green tint when a debuff is up", db, "goodTint", {
+            tip = "Off: a full-strength debuff shows in its normal icon colours instead of green. Missing ones stay grey, weak ones red.",
             onChange = function()
                 M.Apply()
             end,
