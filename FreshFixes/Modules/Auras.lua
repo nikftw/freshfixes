@@ -34,6 +34,13 @@ FF.Init("Auras", function()
         width = 320,
     })
     db.triggers = db.triggers or {}
+    -- Alerts moved to about 3/4 up the screen: once, a later drag sticks
+    if not db.posSeed then
+        if FF.core and FF.core.pos then
+            FF.core.pos.AuraAlerts = nil
+        end
+        db.posSeed = true
+    end
 
     local MAX_TRIGGERS, MAX_SPELLS, MAX_NAMES = 50, 20, 10
     local BOSS = { "boss1", "boss2", "boss3", "boss4", "boss5" }
@@ -752,7 +759,8 @@ FF.Init("Auras", function()
             anchor:SetClampedToScreen(true)
             anchor:SetMovable(true)
             anchor:SetFrameStrata("HIGH")
-            FF.RestorePosition(anchor, "AuraAlerts", "CENTER", UIParent, "CENTER", 0, 180)
+            -- about three quarters of the way up the screen, centred
+            FF.RestorePosition(anchor, "AuraAlerts", "CENTER", UIParent, "TOP", 0, -math.floor(UIParent:GetHeight() / 4))
             anchor.bg = anchor:CreateTexture(nil, "BACKGROUND")
             anchor.bg:SetAllPoints()
             anchor.bg:SetColorTexture(C.accent[1], C.accent[2], C.accent[3], 0.2)
@@ -1945,34 +1953,6 @@ FF.Init("Auras", function()
         local open -- id of the trigger being edited
 
         -- What this trigger can do in combat, in plain words
-        local function status(t)
-            local lines = { "From: " .. (t.source or "You") }
-            if P.Drawable(t) then
-                lines[#lines + 1] = "In combat: the game draws the icon / text / time left for you."
-            elseif t.match == "spell" and #t.spells == 0 then
-                lines[#lines + 1] = "Names only: works out of combat. Add the spell ID for anything in combat."
-            elseif t.match == "spell" then
-                local never = C_Secrets and C_Secrets.GetSpellAuraSecrecy and Enum.SecrecyLevel and true or false
-                for _, id in ipairs(never and t.spells or {}) do
-                    local ok, lvl = pcall(C_Secrets.GetSpellAuraSecrecy, id)
-                    if not (ok and lvl == Enum.SecrecyLevel.NeverSecret) then
-                        never = false
-                    end
-                end
-                if never then
-                    lines[#lines + 1] = "In combat: this spell is never hidden, every alert works."
-                else
-                    lines[#lines + 1] = "In combat the game hides this aura from addons: text, list and chat work out of combat"
-                        .. " (and between pulls); in combat only the sound (played by the game). For combat text on a"
-                        .. " debuff on players try \"Any boss aura\"."
-                end
-            end
-            if t.rw or t.say or t.yell then
-                lines[#lines + 1] = "Raid warning / say / yell are skipped during boss fights."
-            end
-            return table.concat(lines, "\n")
-        end
-
         local function editor(L, t)
             local function changed()
                 P.Changed(t)
@@ -2068,54 +2048,61 @@ FF.Init("Auras", function()
         end
         local quiet = { warn = false } -- the "you" alert already covers your own screen
         local function tank(id, name, spells, stacks)
-            return you(id, name, spells, "%spell x%stacks - swap tanks",
+            return you(id, name, spells, "SWAP",
                 { stacks = stacks, count = "off", sound = "ALARM_CLOCK_WARNING_3" })
         end
         local PACKS = {
             {
-                title = "Hyjal Summit", tip = "Every boss: marks to walk out, curses / poisons / magic to cleanse, tank swaps",
+                title = "Hyjal Summit", tip = "Every boss: marks to walk out, bad ground, cleanses, heals and tank swaps",
                 list = {
                     -- Kathris the Haunted
-                    you("hsSoulRipMe", "Soul Rip (you)", { 1269555, 1269557 }, "SOUL RIP - move 5 yds from everyone. Don't get dispelled"),
-                    anyone("hsSoulRip", "Soul Rip", { 1269555, 1269557 }, "Soul Rip on %who - stay 5 yds away, don't dispel", quiet),
+                    you("hsSoulRipMe", "Soul Rip (you)", { 1269555 }, "SPREAD 5"),
+                    anyone("hsSoulRip", "Soul Rip", { 1269555 }, "%spell on %who", quiet),
                     -- Anara Chillwind
-                    you("hsLunarMe", "Lunar Mark (you)", { 1271351, 1271414 }, "LUNAR MARK - go to the star side, then get dispelled", { count = "off" }),
-                    anyone("hsLunar", "Lunar Mark", { 1271351, 1271414 }, "Lunar Mark on %who - dispel once in place", quiet),
-                    you("hsUmbralMe", "Umbral Mark (you)", { 1271352, 1294914 }, "UMBRAL MARK - far edge, away from everyone, then get dispelled", { count = "off" }),
-                    anyone("hsUmbral", "Umbral Mark", { 1271352, 1294914 }, "Umbral Mark on %who - dispel once at the edge", quiet),
+                    you("hsLunarMe", "Lunar Mark (you)", { 1271351 }, "GO STAR SIDE", { count = "off" }),
+                    anyone("hsLunar", "Lunar Mark", { 1271351 }, "%spell on %who", quiet),
+                    you("hsUmbralMe", "Umbral Mark (you)", { 1271352 }, "GO TO EDGE", { count = "off" }),
+                    anyone("hsUmbral", "Umbral Mark", { 1271352 }, "%spell on %who", quiet),
                     -- Nythus the Dreambound
-                    you("hsFireMe", "Lunar / Umbral Fire (you)", { 1270650, 1270651 }, "%spell - get 20 yds from the group before it ends"),
-                    anyone("hsFire", "Lunar / Umbral Fire", { 1270650, 1270651 }, "%spell on %who - stay 20 yds away", quiet),
+                    you("hsFireMe", "Lunar / Umbral Fire (you)", { 1270650, 1270651 }, "MOVE AWAY 20"),
+                    anyone("hsFire", "Lunar / Umbral Fire", { 1270650, 1270651 }, "%spell on %who", quiet),
                     tank("hsBreach", "Furious Breach (tank)", { 1270825 }, 1),
                     -- Tracker Stillwind
-                    you("hsArrowMe", "Freezing Arrow (you)", { 1288850, 1294353, 1294444 }, "FREEZING ARROW - move away now"),
-                    anyone("hsArrow", "Freezing Arrow", { 1288850, 1294353, 1294444 }, "Freezing Arrow on %who - stay 3 yds away", quiet),
+                    you("hsArrowMe", "Freezing Arrow (you)", { 1288850 }, "MOVE"),
+                    anyone("hsArrow", "Freezing Arrow", { 1288850 }, "%spell on %who", quiet),
+                    -- Standing in it: stars, voids, ice, arrows, spores, pools, Hurricane, water
+                    you("hsGround", "Bad ground (you)", { 1271414, 1294914, 1294444, 1272606, 1290054, 1269532,
+                        1289130, 1328846 }, "MOVE OUT", { count = "off" }),
                     -- Council of Thorns
-                    anyone("hsEnfeeble", "Enfeeble", { 1288558, 1290040 }, "Decurse %who - Enfeeble (10 s)"),
-                    anyone("hsRuination", "Ruination", { 1272973 }, "Decurse %who - Ruination (10 s)"),
-                    anyone("hsBloom", "Bloom", { 1288559 }, "Cure poison on %who - Bloom"),
-                    anyone("hsBrambles", "Crushing Brambles", { 1271000, 1270998 }, "Kill the vines on %who"),
-                    -- Elder Minderel
-                    anyone("hsMistrot", "Mistrot", { 1293928 }, "Dispel %who - Mistrot"),
-                    -- Ancient of Decay
-                    anyone("hsRot", "Blooming Rot", { 1289531 }, "Cure disease on %who - Blooming Rot", { rw = false }),
-                    tank("hsDecay", "Breath of Decay (tank)", { 1315237 }, 3),
-                    -- Time-Lost Battalion, Old Gloomlurker
-                    tank("hsPierce", "Pierce Armor (tank)", { 1288908 }, 3),
+                    anyone("hsEnfeeble", "Enfeeble", { 1288558, 1290040 }, "DECURSE %who"),
+                    anyone("hsRuination", "Ruination", { 1272973 }, "DECURSE %who"),
+                    anyone("hsBloom", "Bloom", { 1288559 }, "CURE %who"),
+                    anyone("hsBrambles", "Crushing Brambles", { 1271000, 1270998 }, "FREE %who"),
+                    -- Sylvestris Dusksong & Stormwraith
+                    anyone("hsSting", "Serpent Sting", { 1287976 }, "CURE %who", { rw = false }),
+                    -- Old Gloomlurker
+                    anyone("hsCyclone", "Cyclonic Winds", { 1289941 }, "HEAL %who", { rw = false }),
                     tank("hsRevolt", "Revolting Strike (tank)", { 1271844 }, 4),
+                    -- Elder Minderel
+                    anyone("hsMistrot", "Mistrot", { 1293928 }, "DISPEL %who"),
+                    -- Ancient of Decay
+                    anyone("hsRot", "Blooming Rot", { 1289531 }, "CURE %who", { rw = false }),
+                    tank("hsDecay", "Breath of Decay (tank)", { 1315237 }, 3),
+                    -- Time-Lost Battalion
+                    tank("hsPierce", "Pierce Armor (tank)", { 1288908 }, 3),
                     -- The Wild King
                     tank("hsLacer", "Dire Laceration (tank)", { 1269603 }, 2),
-                    you("hsShroudMe", "Shrouding Bolt (you)", { 1269404 }, "SHROUDING BOLT x%stacks - rotate who takes it",
-                        { stacks = 2, count = "off" }),
-                    anyone("hsWeb", "Silken Tomb", { 1269632 }, "Free %who from the web"),
-                    anyone("hsScreech", "Dreadful Screech", { 1269585 }, "Dispel the fear on %who", { rw = false }),
+                    you("hsShroudMe", "Shrouding Bolt (you)", { 1269404 }, "ROTATE", { stacks = 2, count = "off" }),
+                    anyone("hsWeb", "Silken Tomb", { 1269632 }, "FREE %who"),
+                    anyone("hsMalign", "Malignancy", { 1269624 }, "CURE %who", { rw = false }),
+                    anyone("hsScreech", "Dreadful Screech", { 1269585 }, "DISPEL %who", { rw = false }),
                 },
             },
             {
                 title = "Barrow Deeps", tip = "Only Khalith's Fixate has a known spell ID so far",
                 list = {
-                    you("bdFixateMe", "Fixate (you)", { 1330970 }, "FIXATED - kite the spider", { count = "off" }),
-                    anyone("bdFixate", "Fixate", { 1330970 }, "%who is fixated - burst the cocoon", quiet),
+                    you("bdFixateMe", "Fixate (you)", { 1330970 }, "KITE", { count = "off" }),
+                    anyone("bdFixate", "Fixate", { 1330970 }, "%spell on %who", quiet),
                 },
             },
         }
@@ -2152,7 +2139,6 @@ FF.Init("Auras", function()
 
         local function triggerBlock(L, i, t)
             L:Header(("%d. %s%s"):format(i, t.name, t.on and "" or "  (off)"))
-            L:Desc(status(t))
             L:Toggle("Enabled", t, "on", { onChange = function()
                 P.Changed(t, true)
             end })

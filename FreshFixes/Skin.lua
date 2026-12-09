@@ -642,41 +642,94 @@ function UI.Color(parent, get, set)
     return b
 end
 
--- Scroll area (mouse wheel + thin indicator) -------------------------------------
+-- Scroll area: mouse wheel, plus a bar on the right whose thumb can be
+-- dragged and whose track pages up / down when clicked.
 function UI.Scroll(parent)
     local s = CreateFrame("ScrollFrame", nil, parent)
     local child = CreateFrame("Frame", nil, s)
     child:SetSize(1, 1)
     s:SetScrollChild(child)
     s.child = child
-    local bar = s:CreateTexture(nil, "OVERLAY")
-    bar:SetWidth(3)
-    bar:SetColorTexture(C.muted[1], C.muted[2], C.muted[3], 0.6)
-    s.bar = bar
+
+    local track = CreateFrame("Frame", nil, s)
+    track:SetPoint("TOPRIGHT", s, "TOPRIGHT", 0, 0)
+    track:SetPoint("BOTTOMRIGHT", s, "BOTTOMRIGHT", 0, 0)
+    track:SetWidth(8)
+    track:SetFrameLevel(s:GetFrameLevel() + 5)
+    track:EnableMouse(true)
+    local thumb = CreateFrame("Frame", nil, track)
+    thumb:SetWidth(4)
+    thumb:EnableMouse(true)
+    local tex = thumb:CreateTexture(nil, "OVERLAY")
+    tex:SetAllPoints()
+    tex:SetColorTexture(C.muted[1], C.muted[2], C.muted[3], 0.6)
+    s.bar = thumb
+
+    local function maxScroll()
+        return math.max(0, child:GetHeight() - s:GetHeight())
+    end
     local function update()
-        local max = math.max(0, child:GetHeight() - s:GetHeight())
+        local max = maxScroll()
         if max <= 0 then
-            bar:Hide()
+            track:Hide()
             s:SetVerticalScroll(0)
             return
         end
         local h = s:GetHeight()
         local size = math.max(20, h * h / child:GetHeight())
-        bar:SetHeight(size)
-        bar:ClearAllPoints()
-        bar:SetPoint("TOPRIGHT", s, "TOPRIGHT", -1, -(s:GetVerticalScroll() / max) * (h - size))
-        bar:Show()
+        thumb:SetHeight(size)
+        thumb:ClearAllPoints()
+        thumb:SetPoint("TOPRIGHT", track, "TOPRIGHT", -1, -(math.min(s:GetVerticalScroll(), max) / max) * (h - size))
+        track:Show()
     end
+    local function scrollTo(y)
+        s:SetVerticalScroll(math.max(0, math.min(maxScroll(), y)))
+        update()
+    end
+
     s:EnableMouseWheel(true)
     s:SetScript("OnMouseWheel", function(self, delta)
-        local max = math.max(0, child:GetHeight() - self:GetHeight())
-        self:SetVerticalScroll(math.max(0, math.min(max, self:GetVerticalScroll() - delta * 40)))
-        update()
+        scrollTo(self:GetVerticalScroll() - delta * 40)
     end)
+    track:EnableMouseWheel(true)
+    track:SetScript("OnMouseWheel", function(_, delta)
+        scrollTo(s:GetVerticalScroll() - delta * 40)
+    end)
+    -- Click above / below the thumb: a page up / down
+    track:SetScript("OnMouseDown", function()
+        local _, cy = GetCursorPosition()
+        cy = cy / track:GetEffectiveScale()
+        local top = thumb:GetTop() or 0
+        local page = s:GetHeight() * 0.9
+        scrollTo(s:GetVerticalScroll() + (cy > top and -page or page))
+    end)
+    -- Drag the thumb
+    thumb:SetScript("OnMouseDown", function(self)
+        local _, cy = GetCursorPosition()
+        self.dragY, self.dragFrom = cy / self:GetEffectiveScale(), s:GetVerticalScroll()
+        tex:SetAlpha(1)
+        self:SetScript("OnUpdate", function()
+            local _, y = GetCursorPosition()
+            y = y / self:GetEffectiveScale()
+            local room = s:GetHeight() - self:GetHeight()
+            if room > 0 then
+                scrollTo(self.dragFrom + (self.dragY - y) * maxScroll() / room)
+            end
+        end)
+    end)
+    thumb:SetScript("OnMouseUp", function(self)
+        self:SetScript("OnUpdate", nil)
+        tex:SetAlpha(0.6)
+    end)
+    thumb:SetScript("OnHide", function(self)
+        self:SetScript("OnUpdate", nil)
+    end)
+
     s:SetScript("OnSizeChanged", function(self, w)
         child:SetWidth(w)
         update()
     end)
+    s:SetScript("OnScrollRangeChanged", update)
     s.Update = update
     return s
 end
