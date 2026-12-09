@@ -205,7 +205,7 @@ end
 ---------------------------------------------------------------------------
 FF.catalog = {
     { key = "Profiles", icon = "Interface\\Icons\\INV_Misc_Gear_01", default = true, core = true, title = "General", desc = "Setting profiles, raid gear check and guild roster export." },
-    { key = "Nicknames", icon = "Interface\\Icons\\INV_Misc_Note_02", default = true, title = "Nicknames", desc = "Guild-shared nicknames, used by raid frames, groups and tooltips." },
+    { key = "Nicknames", icon = "Interface\\Icons\\INV_Misc_Note_02", default = false, title = "Nicknames", desc = "Guild-shared nicknames, used by raid frames, groups and tooltips." },
     { key = "Groups", icon = "Interface\\Icons\\INV_Misc_GroupNeedMore", default = false, title = "Group Setup", desc = "Import and apply raid group layouts, auto-assist and always-mark players." },
     { key = "Consumes", icon = "Interface\\Icons\\INV_Potion_54", default = true, title = "Consumes", desc = "Checks flask/food/weapon buffs on ready check and reports to the lead." },
     { key = "Cooldowns", icon = "Interface\\Icons\\Spell_Holy_DivineIntervention", default = true, title = "Raid Cooldowns", desc = "Tracks raid cooldowns from Fresh Fixes and oRA3 users, plus casts seen from everyone else." },

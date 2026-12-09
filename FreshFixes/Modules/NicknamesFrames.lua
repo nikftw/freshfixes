@@ -61,11 +61,12 @@ local function hookGrid2()
     grid2Status = status
 end
 
--- Off only if the Nicknames module or its Grid2 option was turned off
+-- Only once the Nicknames module was turned on (it's off by default) and
+-- its Grid2 option wasn't turned off
 local function grid2Wanted()
     local saved = FreshFixesDB or {}
     local modules = saved.core and saved.core.modules
-    if modules and modules.Nicknames == false then
+    if not (modules and modules.Nicknames == true) then
         return false
     end
     return not (saved.nicknames and saved.nicknames.grid2 == false)
