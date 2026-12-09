@@ -286,15 +286,33 @@ function FF.GroupUnitFrames()
         end
     end
     if #found == 0 then
+        -- Action buttons aimed at a unit (Fresh Fixes' consume bar, item or
+        -- spell buttons) are not unit frames: only unit buttons that target
+        -- or open the unit menu count
+        local UNIT_TYPES = { target = true, togglemenu = true, menu = true }
+        local function isUnitButton(f)
+            local name = f:GetName()
+            if name and (name:find("NamePlate") or name:find("^FreshFixes")) then
+                return false
+            end
+            if not f.GetAttribute then
+                return true
+            end
+            for _, a in ipairs({ "type", "type1", "*type1" }) do
+                local ok, t = pcall(f.GetAttribute, f, a)
+                if ok and type(t) == "string" and not UNIT_TYPES[t] then
+                    return false
+                end
+            end
+            return true
+        end
         local f = EnumerateFrames()
         local n = 0
         while f and n < 20000 do
             n = n + 1
             if not f:IsForbidden() and (rawget(f, "unit") ~= nil or (f.GetAttribute and f:GetAttribute("unit"))) then
-                local name = f:GetName()
                 local u = FF.FrameUnit(f)
-                if u and (u:find("^raid%d") or u:find("^party%d") or u == "player")
-                    and not (name and name:find("NamePlate")) then
+                if u and (u:find("^raid%d") or u:find("^party%d") or u == "player") and isUnitButton(f) then
                     try(f)
                 end
             end

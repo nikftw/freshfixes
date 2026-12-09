@@ -1509,56 +1509,9 @@ FF.Init("Cooldowns", function()
     end
 
     -- Unit frames showing `unit`, from every frame system we know
-    local function frameUnit(f)
-        local u = f and (f.displayedUnit or f.unit)
-        if type(u) == "string" and readable(u) then return u end
-    end
+    -- Raid / party frames showing `unit` (Blizzard, EllesmereUI, Grid2, ElvUI)
     local function framesFor(unit)
-        local found, seen = {}, {}
-        local function try(f, u)
-            if f and not seen[f] and f.IsVisible and f:IsVisible() then
-                u = u or frameUnit(f)
-                if u and UnitExists(u) and UnitIsUnit(u, unit) then
-                    seen[f] = true
-                    found[#found + 1] = f
-                end
-            end
-        end
-        -- Blizzard compact raid / party frames
-        for i = 1, 40 do try(_G["CompactRaidFrame" .. i]) end
-        for g = 1, 8 do
-            for i = 1, 5 do try(_G["CompactRaidGroup" .. g .. "Member" .. i]) end
-        end
-        for i = 1, 5 do try(_G["CompactPartyFrameMember" .. i]) end
-        -- ElvUI (oUF): every spawned unit frame is in ElvUF.objects
-        local ouf = _G.ElvUF
-        if type(ouf) == "table" and type(ouf.objects) == "table" then
-            for _, f in ipairs(ouf.objects) do
-                local n = f.GetName and f:GetName()
-                if n and (n:find("^ElvUF_Raid") or n:find("^ElvUF_Party")) then try(f) end
-            end
-        end
-        -- EllesmereUI and anything else: generic scan of visible frames with a
-        -- .unit field (only runs on a request, never while idle)
-        -- Only real unit buttons count (secure "unit" attribute): aura / debuff
-        -- displays that merely carry a .unit field are skipped.
-        if #found == 0 then
-            local f = EnumerateFrames()
-            local n = 0
-            while f and n < 20000 do
-                n = n + 1
-                if not f:IsForbidden() and f.GetAttribute then
-                    local u = f:GetAttribute("unit")
-                    local name = f:GetName() or ""
-                    if type(u) == "string" and (u:find("^raid%d") or u:find("^party%d") or u == "player")
-                        and not (name:find("NamePlate") or name:find("Player") or name:find("Target") or name:find("Focus")) then
-                        try(f, u)
-                    end
-                end
-                f = EnumerateFrames(f)
-            end
-        end
-        return found
+        return FF.FramesForUnit(unit, FF.GroupUnitFrames())
     end
 
     local castWatch = CreateFrame("Frame")
