@@ -221,7 +221,7 @@ FF.catalog = {
     { key = "NpcMarks", icon = "Interface\\TargetingFrame\\UI-RaidTargetingIcon_8", default = false, title = "Auto-mark NPCs", desc = "Mark mobs by NPC ID when you hover them while holding a key." },
     { key = "Marks", icon = "Interface\\TargetingFrame\\UI-RaidTargetingIcon_1", default = false, title = "Marker Wheels", desc = "Double-click a mob for a wheel of raid markers, Ctrl+double-click the ground for world markers, with keybindings that work in combat." },
     { key = "Waypoints", icon = "Interface\\Icons\\Ability_Tracking", default = false, title = "Waypoints", desc = "Built-in in-world waypoint that follows the current RestedXP guide step, plus /ff way." },
-    { key = "TimeToKill", icon = "Interface\\Icons\\INV_Misc_PocketWatch_01", default = true, title = "Time to Kill", desc = "Movable estimate of how long the boss or your target has left to live." },
+    { key = "TimeToKill", icon = "Interface\\Icons\\INV_Misc_PocketWatch_01", default = false, title = "Time to Kill", desc = "Movable estimate of how long the boss or your target has left to live." },
     { key = "Auras", icon = "Interface\\Icons\\Spell_Shadow_AuraOfDarkness", default = true, title = "Aura Tracking", desc = "Flexible raid aura alerts: track any buff or debuff by spell ID, share the set with the raid, import and export." },
 }
 FF.modules = {}
