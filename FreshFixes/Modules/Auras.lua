@@ -2138,12 +2138,40 @@ FF.Init("Auras", function()
         end
 
         local function triggerBlock(L, i, t)
-            L:Header(("%d. %s%s"):format(i, t.name, t.on and "" or "  (off)"))
-            L:Toggle("Enabled", t, "on", { onChange = function()
-                P.Changed(t, true)
-            end })
+            local head = L:Header(("%d. %s%s"):format(i, t.name, t.on and "" or "  (off)"))
+            -- Hover the title: the tracked spell's own tooltip and the alert
+            local hit = CreateFrame("Frame", nil, L.parent)
+            hit:SetPoint("TOPLEFT", head, "TOPLEFT", -4, 6)
+            hit:SetPoint("RIGHT", L.parent, "RIGHT", -12, 0)
+            hit:SetHeight(head:GetStringHeight() + 12)
+            hit:SetScript("OnEnter", function(self)
+                GameTooltip:SetOwner(self, "ANCHOR_TOPLEFT")
+                local first = t.spells and t.spells[1]
+                if first and pcall(GameTooltip.SetSpellByID, GameTooltip, first) then
+                    GameTooltip:AddLine(" ")
+                else
+                    GameTooltip:SetText(t.name, 1, 1, 1)
+                end
+                if t.spells and #t.spells > 0 then
+                    GameTooltip:AddLine("Spell IDs: " .. table.concat(t.spells, ", "), 0.7, 0.7, 0.7, true)
+                end
+                if t.names and #t.names > 0 then
+                    GameTooltip:AddLine("Names: " .. table.concat(t.names, ", "), 0.7, 0.7, 0.7, true)
+                end
+                if t.text and t.text ~= "" then
+                    GameTooltip:AddLine("Alert: " .. t.text, 1, 0.82, 0)
+                end
+                GameTooltip:AddLine(t.on and "On" or "Off", t.on and 0.3 or 1, t.on and 1 or 0.3, 0.3)
+                GameTooltip:Show()
+            end)
+            hit:SetScript("OnLeave", GameTooltip_Hide)
             local id = t.id
             L:Buttons({
+                { t.on and "On" or "Off", function()
+                    t.on = not t.on
+                    P.Changed(t, true)
+                    FF.RebuildSettings("Auras")
+                end, "Turn this trigger on or off" },
                 { open == id and "Close" or "Edit", function()
                     open = open ~= id and id or nil
                     FF.RebuildSettings("Auras")
