@@ -44,6 +44,9 @@ FF.Init("Blessings", function()
         -- Centre icon on raid/party frames for players missing your assigned blessing.
         raidMissingIcon = false,
         raidMissingIconSize = 18,
+        -- "icon" (the blessing), "square" (a block of colour) or "tint" (whole frame)
+        raidMissingStyle = "icon", raidMissingPoint = "CENTER",
+        raidMissingColor = { r = 1, g = 0.2, b = 0.2 },
     })
     db.assign = db.assign or {}
     db.normal = db.normal or {}
@@ -1519,25 +1522,38 @@ FF.Init("Blessings", function()
     -- Last readable expiry per unit + blessing. Forever can hide aura data in
     -- combat ("secret" values); the remembered expiry keeps timers counting.
     local auraMemo = {}
-    local function memoKey(unit)
-        local ok, g = pcall(UnitGUID, unit)
-        if ok and readable(g) and type(g) == "string" then return g end
-        return unit
+    local memoKey
+    do
+        local lastGuid = {} -- [unit] = GUID read before it went secret
+        memoKey = function(unit)
+            local ok, g = pcall(UnitGUID, unit)
+            if ok and readable(g) and type(g) == "string" then
+                lastGuid[unit] = g
+                return g
+            end
+            return lastGuid[unit] or unit
+        end
     end
     -- Remaining seconds of blessing b on unit; true = up (time unknown); nil = missing.
+    -- auraMemo[unit][b] = { exp = expiry or false (no timer), id = aura instance,
+    -- lost = removal seen } or { missing = true } (last read: not on them).
+    -- While combat or an encounter hides aura data, the blessing is only red
+    -- once it's known gone: timer ran out, removal seen, or missing beforehand.
     local function auraRem(unit, b)
         if not (unit and b and b > 0) then return end
         local names = blessNames(b)
         local now = GetTime()
-        local hidden, found, best
+        local hidden, found, best, id
         for i = 1, 40 do
             local ok, a = pcall(C_UnitAuras.GetAuraDataByIndex, unit, i, "HELPFUL")
-            if not ok or not readable(a) or type(a) ~= "table" then break end
+            if not ok or not readable(a) then hidden = true break end
+            if type(a) ~= "table" then break end
             local n = a.name
             if not readable(n) then
                 hidden = true
             elseif names[n] then
                 found = true
+                if readable(a.auraInstanceID) then id = a.auraInstanceID end
                 local exp = a.expirationTime
                 if readable(exp) and type(exp) == "number" and exp > 0 then
                     local rem = exp - now
@@ -1545,25 +1561,34 @@ FF.Init("Blessings", function()
                 end
             end
         end
+        if not hidden and InCombatLockdown() then
+            hidden = true -- an empty list can be the client hiding them
+        end
+        if not hidden and C_RestrictedActions and C_RestrictedActions.IsAddOnRestrictionActive and Enum.AddOnRestrictionType then
+            for _, t in ipairs({ Enum.AddOnRestrictionType.Combat, Enum.AddOnRestrictionType.Encounter }) do
+                local ok, on = pcall(C_RestrictedActions.IsAddOnRestrictionActive, t)
+                if ok and readable(on) and on then hidden = true end
+            end
+        end
         local key = memoKey(unit)
         local m = auraMemo[key]
+        if not m then
+            m = {}
+            auraMemo[key] = m
+        end
         if found then
-            if best then
-                if not m then
-                    m = {}
-                    auraMemo[key] = m
-                end
-                m[b] = now + best
-                return best
-            end
-            return true
+            m[b] = { exp = best and now + best or false, id = id }
+            return best or true
         end
+        local e = m[b]
         if hidden then
-            local exp = m and m[b]
-            if exp and exp > now then return exp - now end
-            return true -- can't tell while hidden: don't flag it as missing
+            if not e then return true end -- never seen either way: don't flag it
+            if e.missing or e.lost then return end
+            if e.exp == false then return true end
+            if e.exp > now then return e.exp - now end
+            return -- its timer ran out
         end
-        if m then m[b] = nil end
+        m[b] = { missing = true }
     end
 
     local function inSpellRange(spell, unit)
@@ -2528,6 +2553,32 @@ FF.Init("Blessings", function()
         o.tex:SetAllPoints()
         o.tex:SetTexCoord(0.08, 0.92, 0.08, 0.92)
         o.tex:SetAlpha(0.95)
+        -- Put the indicator on unit frame f in the chosen style and position.
+        function o:Place(f, size, tex)
+            local style, point = db.raidMissingStyle or "icon", db.raidMissingPoint or "CENTER"
+            local c = db.raidMissingColor or { r = 1, g = 0.2, b = 0.2 }
+            self:SetFrameStrata(f:GetFrameStrata())
+            self:SetFrameLevel(math.min(10000, f:GetFrameLevel() + 25))
+            self:ClearAllPoints()
+            if style == "tint" then
+                self:SetAllPoints(f)
+                self.tex:SetTexCoord(0, 1, 0, 1)
+                self.tex:SetColorTexture(c.r, c.g, c.b, 0.35)
+            else
+                self:SetSize(size, size)
+                local x = point:find("LEFT") and 2 or point:find("RIGHT") and -2 or 0
+                local y = point:find("TOP") and -2 or point:find("BOTTOM") and 2 or 0
+                self:SetPoint(point, f, point, x, y)
+                if style == "square" then
+                    self.tex:SetTexCoord(0, 1, 0, 1)
+                    self.tex:SetColorTexture(c.r, c.g, c.b, 1)
+                else
+                    self.tex:SetTexCoord(0.08, 0.92, 0.08, 0.92)
+                    if tex then self.tex:SetTexture(tex) end
+                end
+            end
+            self:Show()
+        end
         return o
     end
 
@@ -2625,7 +2676,7 @@ FF.Init("Blessings", function()
         end
         fillRaidIconPool()
         local size = tonumber(db.raidMissingIconSize) or 18
-        if size < 12 then size = 12 elseif size > 36 then size = 36 end
+        if size < 6 then size = 6 elseif size > 36 then size = 36 end
         local keep, frameList = {}, nil
         for name, unit in pairs(getRoster()) do
             local b = missingBlessFor(name, unit)
@@ -2644,13 +2695,7 @@ FF.Init("Blessings", function()
                     for _, f in ipairs(frames) do
                         local o = table.remove(raidIconPool)
                         if not o then break end
-                        o:SetFrameStrata(f:GetFrameStrata())
-                        o:SetFrameLevel(math.min(10000, f:GetFrameLevel() + 25))
-                        o:ClearAllPoints()
-                        o:SetSize(size, size)
-                        o:SetPoint("CENTER", f, "CENTER", 0, 0)
-                        if tex then o.tex:SetTexture(tex) end
-                        o:Show()
+                        o:Place(f, size, tex)
                         a.frames[#a.frames + 1] = o
                     end
                     raidIconLit[name] = a
@@ -2660,13 +2705,7 @@ FF.Init("Blessings", function()
                     for i, o in ipairs(prev.frames) do
                         local f = frames[i]
                         if f then
-                            o:SetFrameStrata(f:GetFrameStrata())
-                            o:SetFrameLevel(math.min(10000, f:GetFrameLevel() + 25))
-                            o:ClearAllPoints()
-                            o:SetSize(size, size)
-                            o:SetPoint("CENTER", f, "CENTER", 0, 0)
-                            if tex then o.tex:SetTexture(tex) end
-                            o:Show()
+                            o:Place(f, size, tex)
                         else
                             o:Hide()
                         end
@@ -2676,13 +2715,7 @@ FF.Init("Blessings", function()
                         local o = table.remove(raidIconPool)
                         if not o then break end
                         local f = frames[i]
-                        o:SetFrameStrata(f:GetFrameStrata())
-                        o:SetFrameLevel(math.min(10000, f:GetFrameLevel() + 25))
-                        o:ClearAllPoints()
-                        o:SetSize(size, size)
-                        o:SetPoint("CENTER", f, "CENTER", 0, 0)
-                        if tex then o.tex:SetTexture(tex) end
-                        o:Show()
+                        o:Place(f, size, tex)
                         prev.frames[#prev.frames + 1] = o
                     end
                 end
@@ -2942,19 +2975,13 @@ FF.Init("Blessings", function()
                 return
             end
             local size = tonumber(db.raidMissingIconSize) or 18
-            if size < 12 then size = 12 elseif size > 36 then size = 36 end
+            if size < 6 then size = 6 elseif size > 36 then size = 36 end
             pvIcons = pvIcons or {}
             for i, f in ipairs(frames) do
                 if i > RAID_ICON_POOL then break end
                 local o = pvIcons[i] or makeRaidMissIcon()
                 pvIcons[i] = o
-                o:SetFrameStrata(f:GetFrameStrata())
-                o:SetFrameLevel(math.min(10000, f:GetFrameLevel() + 25))
-                o:ClearAllPoints()
-                o:SetSize(size, size)
-                o:SetPoint("CENTER", f, "CENTER", 0, 0)
-                o.tex:SetTexture(icon(i % 3 == 0 and 3 or i % 2 == 0 and 1 or 2))
-                o:Show()
+                o:Place(f, size, icon(i % 3 == 0 and 3 or i % 2 == 0 and 1 or 2))
             end
         end
 
@@ -3031,9 +3058,20 @@ FF.Init("Blessings", function()
             refreshRaidMissingIcons()
         end
     end
-    local function onAura(_, unit)
-        if auraPending or type(unit) ~= "string" then return end
+    local function onAura(_, unit, info)
+        if type(unit) ~= "string" or not readable(unit) then return end
         if not (unit == "player" or unit:find("^raid") or unit:find("^party")) then return end
+        -- a remembered blessing removed (readable even while names are hidden)
+        local gone = readable(info) and type(info) == "table" and info.removedAuraInstanceIDs
+        local m = gone and readable(gone) and auraMemo[memoKey(unit)]
+        if m then
+            for _, rid in ipairs(gone) do
+                for _, e in pairs(m) do
+                    if readable(rid) and e.id == rid then e.lost = true end
+                end
+            end
+        end
+        if auraPending then return end
         auraPending = true
         C_Timer.After(0.2, flushAura)
     end
@@ -3149,7 +3187,7 @@ FF.Init("Blessings", function()
             tip = "Width of the hover-expanded individual player rows. Long names cut off; the timer always stays fully visible.",
         })
         L:Header("Raid frames")
-        L:Toggle("Missing blessing icon on raid frames", db, "raidMissingIcon", {
+        L:Toggle("Show missing blessings on raid frames", db, "raidMissingIcon", {
             onChange = function()
                 if db.raidMissingIcon then
                     fillRaidIconPool()
@@ -3158,12 +3196,28 @@ FF.Init("Blessings", function()
                     clearAllRaidIcons()
                 end
             end,
-            tip = "Centre of each player's raid/party frame shows the blessing you assigned that they still need.",
+            tip = "Marks each player's raid/party frame while they lack the blessing you're assigned to give them.",
         })
-        L:Slider("Raid missing icon size", db, "raidMissingIconSize", 12, 36, 2, {
-            dep = function() return db.raidMissingIcon end,
-            onChange = refreshRaidMissingIcons,
+        local function redraw()
+            clearAllRaidIcons() -- re-placed in the new style on the next pass
+            refreshRaidMissingIcons()
+        end
+        local raidOn = function() return db.raidMissingIcon end
+        L:Select("Show as", db, "raidMissingStyle", {
+            { "icon", "Blessing icon" }, { "square", "Colour square" }, { "tint", "Colour over the whole frame" },
+        }, { dep = raidOn, onChange = redraw })
+        L:Select("Position", db, "raidMissingPoint", {
+            { "CENTER", "Centre" }, { "TOPLEFT", "Top left" }, { "TOP", "Top" }, { "TOPRIGHT", "Top right" },
+            { "LEFT", "Left" }, { "RIGHT", "Right" }, { "BOTTOMLEFT", "Bottom left" }, { "BOTTOM", "Bottom" },
+            { "BOTTOMRIGHT", "Bottom right" },
+        }, { dep = function() return db.raidMissingIcon and db.raidMissingStyle ~= "tint" end, onChange = redraw })
+        L:Slider("Size", db, "raidMissingIconSize", 6, 36, 2, {
+            dep = function() return db.raidMissingIcon and db.raidMissingStyle ~= "tint" end,
+            onChange = redraw,
             fmt = function(v) return v .. " px" end,
+        })
+        L:Color("Colour", db, "raidMissingColor", { r = 1, g = 0.2, b = 0.2 }, {
+            dep = function() return db.raidMissingIcon and db.raidMissingStyle ~= "icon" end, onChange = redraw,
         })
 
         L:Header("Active buff indicator")
