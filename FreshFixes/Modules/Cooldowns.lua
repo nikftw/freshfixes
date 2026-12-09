@@ -1491,7 +1491,7 @@ FF.Init("Cooldowns", function()
         f:Show()
     end
 
-    local function requestAlert(who, spell)
+    local function requestAlert(who, spell, onName)
         if not db.reqAlert or not spell then
             return
         end
@@ -1500,7 +1500,7 @@ FF.Init("Cooldowns", function()
             f.timer:Cancel()
         end
         pendingSpell = spell
-        fillPopup(f, spell, ("%s requested\n%s"):format(who or "?", spell))
+        fillPopup(f, spell, ("%s requested\n%s%s"):format(who or "?", spell, onName and (" on " .. onName) or ""))
         f.timer = C_Timer.NewTimer(db.reqDuration or 8, hideReqPopup)
     end
 
@@ -1594,10 +1594,54 @@ FF.Init("Cooldowns", function()
         return #a.frames
     end
 
-    -- "<Spell> please" or "<Spell> please (ready in 1:23)" / "(ready in 1h02m)"
+    -- A spell ID from a chat link to the name we track it under
+    local function trackedNameForId(id)
+        for name, ids in pairs(RANKS) do
+            for _, x in ipairs(ids) do
+                if x == id then return name end
+            end
+        end
+        for name, x in pairs(db.extraIds) do
+            if x == id then return name end
+        end
+        local ok, name = pcall(C_Spell.GetSpellName, id)
+        if ok and readable(name) and type(name) == "string" then return name end
+    end
+
+    -- Ours: "<Spell> please" or "<Spell> please (ready in 1:23)" / "(ready in 1h02m)".
+    -- CDR's: "Please use <spell link or name> on me", "... on <Name Realm>"
+    -- (a request for someone else) or "Please use <totem>".
+    -- Returns the spell and, for a request for someone else, their name.
     local function parseRequest(text)
         local spell = text:match("^(.-) please$") or text:match("^(.-) please %(ready in [%dhm:]+%)$")
-        return spell
+        if spell then
+            return spell
+        end
+        local body = text:match("^Please use (.+)$")
+        if not body then
+            return
+        end
+        local payload, target = body:match("^(.-) on (.+)$")
+        payload = payload or body
+        if target == "me" then
+            target = nil
+        end
+        payload = payload:gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|r", "")
+        local id = tonumber(payload:match("^|Hspell:(%d+)[^|]*|h%[.-%]|h$") or "")
+        if id then
+            return trackedNameForId(id), target
+        end
+        return payload, target
+    end
+
+    -- A group member from a name as CDR writes it ("Name" or "Name Realm")
+    local function unitByName(name)
+        local first = name and name:match("^(%S+)")
+        if not first then return end
+        for _, u in ipairs(FF.GroupUnits()) do
+            local n = UnitName(u)
+            if readable(n) and n == first then return u end
+        end
     end
 
     local function wantRequests()
@@ -1606,7 +1650,7 @@ FF.Init("Cooldowns", function()
 
     local function onRequest(text, sender)
         if not wantRequests() or not (readable(text) and readable(sender)) or type(text) ~= "string" then return end
-        local spell = parseRequest(text)
+        local spell, forName = parseRequest(text)
         if not spell or not tracked[spell] or not known(spell) then return end -- only requests for my tracked spells
         local key = FF.Key(sender)
         key = key and FF.CanonicalKey(key)
@@ -1616,11 +1660,13 @@ FF.Init("Cooldowns", function()
         if db.nicknames then
             who = FF.NickOr(key, who) or who
         end
+        -- a request for someone else (CDR) highlights their frame
+        local forUnit = forName and unitByName(forName)
         FF.PlaySound(db.reqSound)
         if db.reqHighlight then
-            M.Highlight(unit, key, spell)
+            M.Highlight(forUnit or unit, key, spell)
         end
-        requestAlert(who, spell)
+        requestAlert(who, spell, forName and (forUnit and UnitName(forUnit) or forName))
         watchCasts()
     end
 
