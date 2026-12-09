@@ -35,7 +35,7 @@ local M = FF.Module("Cooldowns")
 FF.Init("Cooldowns", function()
     local readable = FF.readable
     local db = FF.DB("cooldowns", {
-        show = true, raidOnly = false, openWorld = false, onlyOnCooldown = false,
+        show = true, raidOnly = false, openWorld = true, onlyOnCooldown = false,
         width = 200, perColumn = 12, columns = 3, locked = true, showSpellName = false, showTitle = false,
         sortBy = "spellReady", readyFirst = false, reverse = false,
         clickCall = true, barFills = false, showLastOn = true, barRight = true, nicknames = true,
@@ -111,6 +111,13 @@ FF.Init("Cooldowns", function()
             end
         end
         db.offSeed = true
+    end
+    -- Tremor Totem starts off too (once; ticking it back on sticks)
+    if not db.tremorSeed then
+        if db.off["Tremor Totem"] == nil then
+            db.off["Tremor Totem"] = true
+        end
+        db.tremorSeed = true
     end
     db.extraIds = db.extraIds or {} -- [spell name] = spell ID for spells you added by ID
 
