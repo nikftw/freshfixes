@@ -79,6 +79,9 @@ FF.Init("Cooldowns", function()
         { "Templar's Bulwark", 300, 900780 },
         -- Silence 15487 (Shadow talent, 45 s); Counterspell 2139 (every mage, 30 s)
         { "Silence", 45, 15487 }, { "Counterspell", 30, 2139 },
+        -- Hammer of Justice 853/5588/5589/10308 (every paladin, 1 min);
+        -- Kidney Shot 408/8643 (every rogue, 20 s)
+        { "Hammer of Justice", 60, 10308 }, { "Kidney Shot", 20, 8643 },
         { "Tranquilizing Shot", 20, 19801 },
         -- Druid: Barkskin 22812 (1 min, every druid), Frenzied Regeneration
         -- 22842 (3 min, shown when their raid role is Tank)
@@ -215,6 +218,8 @@ FF.Init("Cooldowns", function()
         ["Templar's Bulwark"] = { 900780 },
         ["Silence"] = { 15487 },
         ["Counterspell"] = { 2139 },
+        ["Hammer of Justice"] = { 10308, 5589, 5588, 853 },
+        ["Kidney Shot"] = { 8643, 408 },
         ["Evocation"] = { 12051 },
         ["Tranquilizing Shot"] = { 19801 },
         ["Barkskin"] = { 22812 },
@@ -259,6 +264,7 @@ FF.Init("Cooldowns", function()
         ["Tranquility"] = { { 17124, 0.4, true }, { 17123, 0.7, true } }, -- Improved Tranquility
         ["Grounding Totem"] = { { 16293, -2 }, { 16258, -1 } }, -- Guardian Totems
         ["Shield Wall"] = { { 12803, -660 }, { 12312, -330 } }, -- Improved Shield Wall
+        ["Hammer of Justice"] = { { 20489, -15 }, { 20488, -10 }, { 20487, -5 } }, -- Improved Hammer of Justice
     }
     -- My full cooldown for a spell, with my talents
     local function myCd(name, base)
@@ -461,7 +467,9 @@ FF.Init("Cooldowns", function()
         DRUID = { "Rebirth", "Innervate", "Tranquility", "Challenging Roar", "Barkskin", "Frenzied Regeneration" },
         SHAMAN = { "Reincarnation", "Grounding Totem", "Tremor Totem", "Poison Cleansing Totem",
             "Disease Cleansing Totem", "Nature Resistance Totem" },
-        PALADIN = { "Divine Intervention", "Lay on Hands", "Blessing of Protection", "Divine Shield" },
+        PALADIN = { "Divine Intervention", "Lay on Hands", "Blessing of Protection", "Divine Shield",
+            "Hammer of Justice" },
+        ROGUE = { "Kidney Shot" },
         WARLOCK = { "Soulstone Resurrection" },
         WARRIOR = { "Shield Wall", "Challenging Shout", "Retaliation", "Recklessness" },
         MAGE = { "Evocation", "Counterspell" },
@@ -841,8 +849,10 @@ FF.Init("Cooldowns", function()
         { "Tidecaller", "SHAMAN", { "Reincarnation", "Mana Tide Totem", "Tremor Totem", "Disease Cleansing Totem",
             "Nature Resistance Totem" } },
         { "Lightwell", "PRIEST", { "Power Infusion", "Fear Ward", "Contingency Plan", "Divine Grace", "Silence" } },
-        { "Brightvow", "PALADIN", { "Divine Intervention", "Lay on Hands", "Blessing of Protection", "Divine Shield", "Templar's Bulwark" } },
+        { "Brightvow", "PALADIN", { "Divine Intervention", "Lay on Hands", "Blessing of Protection", "Divine Shield", "Templar's Bulwark",
+            "Hammer of Justice" } },
         { "Felspark", "WARLOCK", { "Soulstone Resurrection" } },
+        { "Quickblade", "ROGUE", { "Kidney Shot" } },
         { "Ironwall", "WARRIOR", { "Shield Wall", "Last Stand", "Challenging Shout", "Recklessness", "Retaliation" } },
         { "Frostweave", "MAGE", { "Ice Block", "Evocation", "Counterspell" } },
     }
