@@ -73,10 +73,9 @@ FF.Init("Cooldowns", function()
         { "Fear Ward", 180, 6346 }, { "Shield Wall", 900, 871 }, { "Last Stand", 180, 12975 }, { "Retaliation", 900, 20230 },
         { "Recklessness", 1800, 1719 }, { "Challenging Shout", 600, 1161 }, { "Challenging Roar", 600, 5209 },
         { "Divine Shield", 300, 642 }, { "Ice Block", 300, 11958 }, { "Evocation", 480, 12051 },
-        -- Templar's Bulwark 900780: Forever paladin talent (Protection). Its
-        -- cooldown isn't on Wowhead; 5 min is a placeholder until a paladin's
-        -- own report (their client's real time) replaces it.
-        { "Templar's Bulwark", 300, 900780 },
+        -- Templar's Bulwark 900780: Forever paladin talent (Protection), 4 min
+        -- (in game, Dec 2026; not on Wowhead)
+        { "Templar's Bulwark", 240, 900780 },
         -- Silence 15487 (Shadow talent, 45 s); Counterspell 2139 (every mage, 30 s)
         { "Silence", 45, 15487 }, { "Counterspell", 30, 2139 },
         { "Tranquilizing Shot", 20, 19801 },
