@@ -237,3 +237,77 @@ function FF.InGroupContent()
     return inside and (kind == "party" or kind == "raid") or false
 end
 
+-- Unit frames: the unit a raid / party frame shows. Blizzard and oUF keep it
+-- in a field, secure group buttons (most raid-frame add-ons) in the "unit"
+-- attribute.
+function FF.FrameUnit(f)
+    local u = f and (f.displayedUnit or f.unit)
+    if not u and f and f.GetAttribute then
+        local ok, a = pcall(f.GetAttribute, f, "unit")
+        u = ok and a or nil
+    end
+    if type(u) == "string" and readable(u) then return u end
+end
+
+-- Visible group unit frames, gathered once per pass (the full frame walk is
+-- only a fallback when no known raid-frame names are found).
+function FF.GroupUnitFrames()
+    local found, seen = {}, {}
+    local function try(f)
+        if f and not seen[f] and f.IsVisible and f:IsVisible() and FF.FrameUnit(f) then
+            seen[f] = true
+            found[#found + 1] = f
+        end
+    end
+    for i = 1, 40 do try(_G["CompactRaidFrame" .. i]) end
+    for g = 1, 8 do
+        for i = 1, 5 do try(_G["CompactRaidGroup" .. g .. "Member" .. i]) end
+    end
+    for i = 1, 5 do try(_G["CompactPartyFrameMember" .. i]) end
+    -- Secure group headers: every unit button they made
+    local function header(h)
+        if h and h.GetChildren then
+            for _, child in ipairs({ h:GetChildren() }) do try(child) end
+        end
+    end
+    -- EllesmereUI raid / party frames
+    for g = 1, 8 do header(_G["ERFGroupHeader" .. g]) end
+    header(_G.ERFFlatHeader)
+    header(_G.ERFPartyHeader)
+    try(_G.ERFPartySelfButton)
+    -- Grid2
+    for i = 1, 16 do header(_G["Grid2LayoutHeader" .. i]) end
+    -- ElvUI (oUF keeps a list of every frame it made)
+    local ouf = _G.ElvUF
+    if type(ouf) == "table" and type(ouf.objects) == "table" then
+        for _, f in ipairs(ouf.objects) do
+            local n = f.GetName and f:GetName()
+            if n and (n:find("^ElvUF_Raid") or n:find("^ElvUF_Party")) then try(f) end
+        end
+    end
+    if #found == 0 then
+        local f = EnumerateFrames()
+        local n = 0
+        while f and n < 20000 do
+            n = n + 1
+            if not f:IsForbidden() and (rawget(f, "unit") ~= nil or (f.GetAttribute and f:GetAttribute("unit"))) then
+                local name = f:GetName()
+                local u = FF.FrameUnit(f)
+                if u and (u:find("^raid%d") or u:find("^party%d") or u == "player")
+                    and not (name and name:find("NamePlate")) then
+                    try(f)
+                end
+            end
+            f = EnumerateFrames(f)
+        end
+    end
+    return found
+end
+function FF.FramesForUnit(unit, list)
+    local found = {}
+    for _, f in ipairs(list) do
+        local ok, same = pcall(UnitIsUnit, FF.FrameUnit(f), unit)
+        if ok and readable(same) and same then found[#found + 1] = f end
+    end
+    return found
+end
