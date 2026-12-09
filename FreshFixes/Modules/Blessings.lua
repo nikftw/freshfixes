@@ -998,7 +998,20 @@ FF.Init("Blessings", function()
                 local majority = nMight >= nWis and 2 or 1 -- Might or Wisdom
                 local minority = majority == 2 and 1 or 2
 
-                if kingsPal and palKnows(kingsPal, 3) then
+                if #list == 1 then
+                    -- Solo: one blessing per player, so the class gets what most
+                    -- of it needs; individuals cover only the ones it doesn't fit.
+                    local p = list[1]
+                    if palKnows(p, majority) then
+                        plan[p][c] = majority
+                    elseif palKnows(p, minority) then
+                        plan[p][c] = minority
+                    else
+                        for _, b in ipairs(PRIO[c]) do
+                            if palKnows(p, b) then plan[p][c] = b; break end
+                        end
+                    end
+                elseif kingsPal and palKnows(kingsPal, 3) then
                     plan[kingsPal][c] = 3
                 elseif kingsPal then
                     -- No Kings: fall back to class priority on the sole / kings slot.
