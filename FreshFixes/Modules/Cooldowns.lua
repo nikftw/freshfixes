@@ -151,10 +151,51 @@ FF.Init("Cooldowns", function()
     local spellName = C_Spell.GetSpellName
     local myKey
 
-    -- Do I have this spell? By name first, then by its spell ID (a name that
-    -- doesn't resolve on this client would otherwise hide all my cooldowns)
+    -- My spellbook: [spell name] = spell ID of the rank I have. The IDs in
+    -- DEFAULTS are rank 1 (Lay on Hands 633), which the client doesn't count
+    -- as known once a higher rank (10310) replaces it, so match by name here.
+    local book
+    local function scanBook()
+        book = {}
+        local SB = C_SpellBook
+        if not (SB and SB.GetNumSpellBookSkillLines and SB.GetSpellBookSkillLineInfo and SB.GetSpellBookItemInfo) then
+            return
+        end
+        local bank = Enum.SpellBookSpellBank and Enum.SpellBookSpellBank.Player or 0
+        local okN, lines = pcall(SB.GetNumSpellBookSkillLines)
+        for l = 1, okN and readable(lines) and lines or 0 do
+            local okL, line = pcall(SB.GetSpellBookSkillLineInfo, l)
+            if okL and type(line) == "table" and readable(line.itemIndexOffset) and readable(line.numSpellBookItems) then
+                for i = line.itemIndexOffset + 1, line.itemIndexOffset + line.numSpellBookItems do
+                    local okI, it = pcall(SB.GetSpellBookItemInfo, i, bank)
+                    if okI and type(it) == "table" and readable(it.name) and readable(it.spellID)
+                        and it.spellID and not it.isOffSpec then
+                        book[it.name] = math.max(book[it.name] or 0, it.spellID)
+                    end
+                end
+            end
+        end
+    end
+    FF.On("SPELLS_CHANGED", function()
+        book = nil
+    end)
+    -- Spell ID (or name) to ask the client about one of my spells
+    local function mySpell(name)
+        if not book then
+            scanBook()
+        end
+        return book[name] or name
+    end
+
+    -- Do I have this spell? Spellbook first, then by name, then the listed ID
     local isKnownId = (C_SpellBook and C_SpellBook.IsSpellKnown) or IsPlayerSpell
     local function known(name)
+        if not book then
+            scanBook()
+        end
+        if book[name] then
+            return true
+        end
         local ok, info = pcall(C_Spell.GetSpellInfo, name)
         if ok and readable(info) and info ~= nil then
             return true
@@ -198,7 +239,7 @@ FF.Init("Cooldowns", function()
     -- out); in combat the times can be secret, so fall back to what we last
     -- recorded (nil = don't know).
     local function remaining(name)
-        local start, duration, hidden = FF.SpellCooldown(name)
+        local start, duration, hidden = FF.SpellCooldown(mySpell(name))
         local totems = TOTEM_STATE[name] and ownTotems()
         if totems then
             return totems[name] or 0
@@ -508,7 +549,18 @@ FF.Init("Cooldowns", function()
         end
         M.Refresh()
     end
-    FF.On("FF_READY", listenCasts)
+    FF.On("FF_READY", function()
+        listenCasts()
+        -- after a login or reload in a group: list everyone and tell them mine
+        C_Timer.After(5, function()
+            if active() and IsInGroup() then
+                FF.Send("D", "Q", "GROUP")
+                announceHave()
+                seedRoster()
+                M.Refresh()
+            end
+        end)
+    end)
     FF.On("FF_ZONE", function()
         listenCasts()
         if not active() then
@@ -602,7 +654,7 @@ FF.Init("Cooldowns", function()
             return
         end
         C_Timer.After(0.2, function()
-            local start, duration, hidden = FF.SpellCooldown(name)
+            local start, duration, hidden = FF.SpellCooldown(mySpell(name))
             local rem = not hidden and start and duration > 1.5 and math.max(0, start + duration - GetTime()) or 0
             if rem <= 0 then
                 rem = tracked[name]
