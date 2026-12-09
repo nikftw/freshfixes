@@ -28,19 +28,32 @@ FF.Init("QoL", function()
     -- Social
     ---------------------------------------------------------------------------
     -- Whisper-keyword invites
-    M.On("CHAT_MSG_WHISPER", function() return db.inviteWord end, function(_, msg, author)
+    -- The whisper is the keyword, optionally followed by more ("inv", "Inv pls", "inv!")
+    local function isKeyword(msg)
         local keyword = type(db.keyword) == "string" and db.keyword:match("^%s*(.-)%s*$"):lower() or ""
-        if keyword == "" or not (readable(msg) and readable(author))
-            or msg:lower():match("^%s*(.-)%s*$") ~= keyword then
-            return
+        if keyword == "" or not readable(msg) or type(msg) ~= "string" then
+            return false
         end
+        local m = msg:lower():match("^%s*(.-)%s*$")
+        return m == keyword or (m:sub(1, #keyword) == keyword and m:sub(#keyword + 1, #keyword + 1):match("[%s%p]") ~= nil)
+    end
+
+    local function invite(author, retried)
         if IsInGroup() and not (UnitIsGroupLeader("player") or UnitIsGroupAssistant("player")) then
+            FF.print(("Not inviting %s: you're not the group leader or an assistant."):format(author))
             return
         end
         if db.inviteGuildOnly and not FF.GuildMember(author) then
+            if not retried and IsInGuild() then
+                FF.RequestGuildRoster(true) -- roster may not be loaded yet
+                C_Timer.After(2, function() invite(author, true) end)
+            else
+                FF.print(("Not inviting %s: not in your guild (turn off 'Guild members only' to invite anyone)."):format(author))
+            end
             return
         end
         if IsInRaid() and GetNumGroupMembers() >= (MAX_RAID_MEMBERS or 40) then
+            FF.print(("Not inviting %s: the raid is full."):format(author))
             return
         end
         -- ConvertToRaid is restricted; in combat the invite itself asks to convert
@@ -48,7 +61,15 @@ FF.Init("QoL", function()
             and not InCombatLockdown() then
             C_PartyInfo.ConvertToRaid()
         end
-        C_PartyInfo.InviteUnit(author)
+        -- Forever names are unique without a realm, and each client writes its
+        -- own realm on characters, so invite by the name alone
+        C_PartyInfo.InviteUnit(author:match("^([^%-]+)") or author)
+    end
+
+    M.On("CHAT_MSG_WHISPER", function() return db.inviteWord end, function(_, msg, author)
+        if readable(author) and type(author) == "string" and author ~= "" and isKeyword(msg) then
+            invite(author)
+        end
     end)
 
     M.On("PARTY_INVITE_REQUEST", function() return db.blockPartyInvites end, function(_, name)
