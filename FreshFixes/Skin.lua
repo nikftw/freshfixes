@@ -72,6 +72,51 @@ function FF.FontChoices()
     return list
 end
 
+-- The file for a FontChoices pick (false = FF's own font)
+function FF.FontPath(choice)
+    local lsm = choice and choice ~= "game" and sharedMedia()
+    return choice == "game" and STANDARD_TEXT_FONT
+        or lsm and lsm:Fetch("font", choice, true)
+        or FF.FONT
+end
+
+-- Icon border styles (the ones ForeverAuras offers; the drop shadow ships
+-- with FF, so it isn't needed), plus any other addon's shared borders
+local BORDERS = {
+    { "solid", "Solid" },
+    { "Drop Shadow", "Drop Shadow", "Interface\\AddOns\\FreshFixes\\Media\\border_shadow" },
+    { "Blizzard Tooltip", "Blizzard Tooltip", "Interface\\Tooltips\\UI-Tooltip-Border" },
+    { "Blizzard Dialog", "Blizzard Dialog", "Interface\\DialogFrame\\UI-DialogBox-Border" },
+    { "Blizzard Dialog Gold", "Blizzard Dialog Gold", "Interface\\DialogFrame\\UI-DialogBox-Gold-Border" },
+    { "Blizzard Chat Bubble", "Blizzard Chat Bubble", "Interface\\Tooltips\\ChatBubble-Backdrop" },
+    { "Blizzard Party", "Blizzard Party", "Interface\\CHARACTERFRAME\\UI-Party-Border" },
+    { "Blizzard Achievement Wood", "Blizzard Achievement Wood", "Interface\\AchievementFrame\\UI-Achievement-WoodBorder" },
+}
+function FF.BorderChoices()
+    local list, seen = {}, {}
+    for _, b in ipairs(BORDERS) do
+        list[#list + 1] = { b[1], b[2] }
+        seen[b[1]] = true
+    end
+    local lsm = sharedMedia()
+    for _, name in ipairs(lsm and lsm:List("border") or {}) do
+        if not seen[name] and name ~= "None" and name ~= "Square Full White" then
+            list[#list + 1] = { name, name }
+        end
+    end
+    return list
+end
+-- The edge file for a style ("solid" = nil: plain colour)
+function FF.BorderPath(style)
+    for _, b in ipairs(BORDERS) do
+        if b[1] == style then
+            return b[3]
+        end
+    end
+    local lsm = sharedMedia()
+    return lsm and lsm:Fetch("border", style, true) or nil
+end
+
 -- The player's picks (WindowOptions.lua): FF.core._font, _outline and _scale
 function FF.ApplyFonts()
     local E, core = EllesmereUI, FF.core or {}
@@ -682,6 +727,8 @@ local function openMenu(owner, all, onPick, first)
         it.text:SetPoint("RIGHT", -6, 0)
     end
     menu.owner = owner
+    -- the menu takes its button's own background (C.panel unless it set one)
+    FF.SetBg(menu, owner.ffMenuBg or C.panel)
     menu:EnableMouseWheel(#all > MENU_ROWS)
     menu:SetScript("OnMouseWheel", function(_, delta)
         openMenu(owner, all, onPick, first - delta * 3)
