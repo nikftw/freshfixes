@@ -17,6 +17,8 @@ FF.Init("Consumes", function()
         raidWarning = false, sound = false, soundKit = "RAID_WARNING",
         barSize = 36, barSeconds = 30, barLabel = false,
         barSpacing = 0, barActive = "hide", barMode = "always", barBorder = 0, barLocked = true,
+        barZoom = 0, barBorderStyle = "solid", barAlpha = 100,
+        barTextAnchor = "BOTTOMRIGHT", barTextX = -2, barTextY = 2, barTextSize = 14, barOutline = "outline", barFont = false,
     })
     db.barOff = db.barOff or {} -- where the bar doesn't show (FF.ShowsHere)
     db.specs = db.specs or {} -- [class] = spec key, or "auto" (older: one choice per class)
@@ -371,11 +373,11 @@ FF.Init("Consumes", function()
         flask = { cat = "flask", kind = "buff", label = "Flask", short = "Flask", title = "Flask",
             pool = { "flask" }, any = "Any flask counts" },
         elixir = { cat = "elixir", kind = "buff", short = "Elixir", title = "Elixir", pool = { "elixir" } },
-        food = { cat = "food", kind = "food", label = "Food", short = "Food", title = "Food (Well Fed)",
+        food = { cat = "food", kind = "food", label = "Food", short = "Food", title = "Food (Well Fed)", row = "Food",
             pool = { "food" }, any = "Any Well Fed buff counts" },
-        weapon = { cat = "weapon", kind = "weapon", label = "Weapon buff", short = "Weapon", title = "Main-hand weapon buff",
+        weapon = { cat = "weapon", kind = "weapon", label = "Weapon buff", short = "Weapon", title = "Main-hand weapon buff", row = "Main-hand",
             pool = { "weapon" }, any = "Any oil, stone or poison counts" },
-        offhand = { cat = "weapon", kind = "offhand", label = "Off-hand buff", short = "Off-hand", title = "Off-hand weapon buff",
+        offhand = { cat = "weapon", kind = "offhand", label = "Off-hand buff", short = "Off-hand", title = "Off-hand weapon buff", row = "Off-hand",
             pool = { "weapon" }, any = "Any oil, stone or poison counts" },
         buff = { cat = "other", kind = "buff", short = "Buff", title = "Other buff", pool = { "other" } },
         carry = { cat = "other", kind = "carry", short = "Item", title = "Other item (in your bags)", pool = { "other" } },
@@ -920,19 +922,61 @@ FF.Init("Consumes", function()
         for i = 1, n do
             local b = bar.buttons[i]
             b:SetSize(size, size)
+            b:SetAlpha((db.barAlpha or 100) / 100)
             b.tick:SetSize(size * 0.6, size * 0.6)
             b:ClearAllPoints()
             b:SetPoint("LEFT", (i - 1) * (size + gap), 0)
-            -- border = the button's background showing around the icon (0-3px)
+            -- border: bw px round the icon, plain colour or a border texture
             local bw = db.barBorder
+            local bc = db.barBorderColor
+            bc = bc and { bc.r, bc.g, bc.b, bc.a or 1 } or FF.C.border
             for _, e in ipairs(b.ffEdges or {}) do
                 e:Hide()
             end
-            FF.SetBg(b, bw > 0 and FF.C.border or { 0, 0, 0, 0 })
+            local file = bw > 0 and FF.BorderPath(db.barBorderStyle)
+            FF.SetBg(b, bw > 0 and not file and bc or { 0, 0, 0, 0 })
+            if file then
+                b.edge = b.edge or CreateFrame("Frame", nil, b, "BackdropTemplate")
+                b.edge:SetAllPoints()
+                b.edge:SetFrameLevel(b:GetFrameLevel() + 2)
+                b.edge:SetBackdrop({ edgeFile = file, edgeSize = bw })
+                b.edge:SetBackdropBorderColor(bc[1], bc[2], bc[3], bc[4] or 1)
+                b.edge:Show()
+            elseif b.edge then
+                b.edge:Hide()
+            end
             b.tex:ClearAllPoints()
             b.tex:SetPoint("TOPLEFT", bw, -bw)
             b.tex:SetPoint("BOTTOMRIGHT", -bw, bw)
-            b.tex:SetTexCoord(0.08, 0.92, 0.08, 0.92)
+            local crop = 0.08 + (db.barZoom or 0) / 100 * 0.42 -- 0.08 hides the game's own frame
+            b.tex:SetTexCoord(crop, 1 - crop, crop, 1 - crop)
+            -- the count
+            local ol = db.barOutline
+            b.count:ClearAllPoints()
+            b.count:SetPoint(db.barTextAnchor, db.barTextX, db.barTextY)
+            local plain = (ol == "thick" or ol == "thickslug") and "THICKOUTLINE"
+                or (ol == "outline" or ol == "slug") and "OUTLINE" or ""
+            local flags = plain
+            if ol == "slug" or ol == "thickslug" then -- smooth outline
+                flags = plain .. ", SLUG"
+                local E = EllesmereUI
+                if E and type(E.SlugFlag) == "function" then
+                    local found, flag = pcall(E.SlugFlag, flags)
+                    flags = found and type(flag) == "string" and flag or flags
+                end
+            end
+            local path = FF.FontPath(db.barFont)
+            local ok, set = pcall(b.count.SetFont, b.count, path, db.barTextSize, flags)
+            if not ok or set == false then -- no slug here: the plain outline
+                ok, set = pcall(b.count.SetFont, b.count, path, db.barTextSize, plain)
+            end
+            if not ok or set == false then -- a font that's gone: FF's own
+                b.count:SetFont(FF.FONT, db.barTextSize, plain)
+            end
+            local tc = db.barTextColor or { r = 1, g = 1, b = 1, a = 1 }
+            b.count:SetTextColor(tc.r, tc.g, tc.b, tc.a or 1)
+            b.count:SetShadowColor(0, 0, 0, 1)
+            b.count:SetShadowOffset(ol == "shadow" and 1 or 0, ol == "shadow" and -1 or 0)
         end
         local unlocked = not db.barLocked
         local shown = math.max(n, unlocked and 4 or 0) -- unlocked and empty: room to grab
@@ -1501,10 +1545,29 @@ FF.Init("Consumes", function()
         b:SetSize(24, 24)
         local paint
         if kind == "x" then
-            local x = FF.Text(b, "title")
-            x:SetPoint("CENTER", 0, 1)
-            x:SetText("×")
-            paint = function(c) x:SetTextColor(c[1], c[2], c[3]) end
+            -- drawn, not a font glyph, so it sits dead centre
+            local arms = {}
+            for k, d in ipairs({ { -3.5, -3.5, 3.5, 3.5 }, { -3.5, 3.5, 3.5, -3.5 } }) do
+                -- a 1px dark outline all the way round: the stroke again,
+                -- shifted a pixel each way underneath (like outlined text)
+                for _, s in ipairs({ { -1, 0 }, { 1, 0 }, { 0, -1 }, { 0, 1 }, { -1, -1 }, { 1, 1 }, { -1, 1 }, { 1, -1 } }) do
+                    local out = b:CreateLine(nil, "BORDER")
+                    out:SetThickness(2)
+                    out:SetStartPoint("CENTER", b, d[1] + s[1], d[2] + s[2])
+                    out:SetEndPoint("CENTER", b, d[3] + s[1], d[4] + s[2])
+                    out:SetColorTexture(0, 0, 0, 1)
+                end
+                local arm = b:CreateLine(nil, "ARTWORK")
+                arm:SetThickness(2)
+                arm:SetStartPoint("CENTER", b, d[1], d[2])
+                arm:SetEndPoint("CENTER", b, d[3], d[4])
+                arms[k] = arm
+            end
+            paint = function(c)
+                for _, arm in ipairs(arms) do
+                    arm:SetColorTexture(c[1], c[2], c[3], 1)
+                end
+            end
         else
             local tipY = kind == "up" and 2 or -2
             local arms = {}
@@ -1534,9 +1597,11 @@ FF.Init("Consumes", function()
         return b
     end
 
-    -- The list is shown as cards, two side by side: each has its line's type,
-    -- then every consumable it accepts
-    local CARD_HEAD, CARD_ROW, CARD_FOOT = 30, 40, 28
+    -- The list is shown as rows, one per line: its number and type, then every
+    -- consumable it accepts as a chip (any one counts; the bar offers each you
+    -- carry, in this order)
+    local ROW_PAD, CHIP_H, CHIP_GAP, CHIP_X, WRAP_GAP, ROW_GAP, X_ROOM = 11, 30, 6, 168, 8, 5, 15
+    local CHIP_EDGE = { 0.30, 0.31, 0.35, 1 }
 
     local function lineEntries(l)
         local entries = {}
@@ -1549,8 +1614,14 @@ FF.Init("Consumes", function()
         return entries
     end
 
-    local function cardHeight(l)
-        return CARD_HEAD + 3 + math.max(1, #lineEntries(l)) * CARD_ROW + CARD_FOOT
+    local function entryLook(e)
+        if e.item then
+            return C_Item.GetItemIconByID(e.item), itemName(e.item)
+        elseif type(e.buff) == "number" then
+            local icon = C_Spell and C_Spell.GetSpellTexture and C_Spell.GetSpellTexture(e.buff)
+            return icon or 136243, spellName(e.buff) or ("Buff " .. e.buff)
+        end
+        return 136243, ('Buff named "%s"'):format(tostring(e.buff))
     end
 
     -- Where the previous (-1) or next (1) shown line sits in the list
@@ -1562,31 +1633,75 @@ FF.Init("Consumes", function()
         return list[j] and j
     end
 
-    local function lineCard(box, spec, lines, i)
+    -- Chip widths, and where each one goes inside a row's chip area
+    local function chipLayout(measure, l, room)
+        local t = TYPES[l.t]
+        local chips = {}
+        for _, e in ipairs(lineEntries(l)) do
+            local _, name = entryLook(e)
+            measure:SetText(name or "?")
+            chips[#chips + 1] = { e = e, name = name, w = math.min(room, 3 + (CHIP_H - 6) + 5 + math.ceil(measure:GetStringWidth()) + 1 + 2 + X_ROOM) }
+        end
+        if #chips == 0 then
+            measure:SetText(t.any or "Nothing picked")
+            chips[1] = { none = t.any or "Nothing picked", w = math.min(room - 34, math.ceil(measure:GetStringWidth()) + 8) }
+        end
+        chips[#chips + 1] = { add = true, w = CHIP_H }
+        chips.room = room
+        local x, y = 0, 0
+        for _, c in ipairs(chips) do
+            if x > 0 and x + c.w > room then
+                x, y = 0, y + 1
+            end
+            c.x, c.y = x, y
+            x = x + c.w + CHIP_GAP
+        end
+        return chips, y + 1
+    end
+
+    local function rowHeight(lines)
+        return ROW_PAD * 2 + lines * CHIP_H + (lines - 1) * WRAP_GAP
+    end
+
+    local function lineRow(row, spec, lines, i, chips)
         local l = lines[i]
         local t = TYPES[l.t]
-        local entries = lineEntries(l)
-        FF.Skin(box, "row")
+        local glow = row:CreateTexture(nil, "BACKGROUND")
+        glow:SetAllPoints()
+        glow:SetColorTexture(C.hover[1], C.hover[2], C.hover[3], 0.6)
+        glow:Hide()
+        local onHover = {} -- more to show while the row is under the mouse
+        local function rowLit(on)
+            glow:SetShown(on)
+            for _, fn in ipairs(onHover) do
+                fn(on)
+            end
+        end
+        local function lit(f)
+            f:HookScript("OnEnter", function() rowLit(true) end)
+            f:HookScript("OnLeave", function() rowLit(false) end)
+        end
+        row:EnableMouse(true)
+        lit(row)
 
-        local head = FF.Text(box, "small")
-        head:SetPoint("TOPLEFT", 10, -9)
-        head:SetPoint("RIGHT", box, "RIGHT", -82, 0)
-        head:SetJustifyH("LEFT")
-        head:SetWordWrap(false)
-        head:SetText(("%d. %s"):format(i, t.title:upper()))
-        head:SetTextColor(C.accent[1], C.accent[2], C.accent[3])
-        local rule = box:CreateTexture(nil, "BORDER")
-        rule:SetPoint("TOPLEFT", 1, -CARD_HEAD)
-        rule:SetPoint("TOPRIGHT", -1, -CARD_HEAD)
-        rule:SetHeight(1)
-        rule:SetColorTexture(C.border[1], C.border[2], C.border[3], 1)
+        local num = FF.Text(row)
+        num:SetPoint("TOPLEFT", 12, -ROW_PAD - 8)
+        num:SetText(i)
+        num:SetWidth(20)
+        num:SetJustifyH("LEFT")
+        num:SetTextColor(C.accent[1], C.accent[2], C.accent[3])
+        local kind = FF.Text(row)
+        kind:SetPoint("TOPLEFT", 38, -ROW_PAD - 8)
+        kind:SetWidth(CHIP_X - 46)
+        kind:SetJustifyH("LEFT")
+        kind:SetWordWrap(true)
+        if kind.SetMaxLines then
+            kind:SetMaxLines(2)
+        end
+        kind:SetText(t.row or t.title)
+        kind:SetTextColor(1, 1, 1)
 
-        local rmLine = iconButton(box, "x", "Remove this line", function()
-            table.remove(editList(spec), i)
-            listChanged()
-        end)
-        rmLine:SetPoint("TOPRIGHT", -4, -3)
-        -- move the line up or down the list
+        -- move the line up or down the list, or remove it
         local function move(by)
             local list = editList(spec)
             local j = neighbour(list, i, by)
@@ -1595,186 +1710,392 @@ FF.Init("Consumes", function()
                 listChanged()
             end
         end
-        local down = iconButton(box, "down", "Move this line down", function() move(1) end)
+        local rmLine = iconButton(row, "x", "Remove this line", function()
+            table.remove(editList(spec), i)
+            listChanged()
+        end)
+        rmLine:SetPoint("TOPRIGHT", -4, -ROW_PAD - 3)
+        local down = iconButton(row, "down", "Move this line down", function() move(1) end)
         down:SetPoint("RIGHT", rmLine, "LEFT")
         down:SetShown(neighbour(lines, i, 1) ~= nil)
-        local up = iconButton(box, "up", "Move this line up", function() move(-1) end)
+        local up = iconButton(row, "up", "Move this line up", function() move(-1) end)
         up:SetPoint("RIGHT", down, "LEFT")
         up:SetShown(neighbour(lines, i, -1) ~= nil)
+        lit(rmLine)
+        lit(down)
+        lit(up)
 
-        if #entries == 0 then
-            local none = FF.Text(box)
-            none:SetPoint("TOPLEFT", 10, -CARD_HEAD - 15)
-            none:SetPoint("RIGHT", box, "RIGHT", -10, 0)
-            none:SetJustifyH("LEFT")
-            none:SetWordWrap(false)
-            none:SetText(muted(t.any or "Nothing picked - add an alternative"))
-        end
-        for j, e in ipairs(entries) do
-            local row = CreateFrame("Frame", nil, box)
-            row:SetPoint("TOPLEFT", 10, -CARD_HEAD - 3 - (j - 1) * CARD_ROW)
-            row:SetPoint("RIGHT", box, "RIGHT", -4, 0)
-            row:SetHeight(CARD_ROW)
-            -- the whole row lights up under the mouse and shows its arrows,
-            -- so it's clear what they move
-            local glow = row:CreateTexture(nil, "BACKGROUND")
-            glow:SetPoint("TOPLEFT", -9, 0)
-            glow:SetPoint("BOTTOMRIGHT", 3, 0)
-            glow:SetColorTexture(C.accent[1], C.accent[2], C.accent[3], 0.15)
-            glow:Hide()
-            local arrows = {}
-            local text, ids = FF.Text(row), FF.Text(row, "small")
-            local idLine = idText(e.item, e.buff)
-            local function light(on)
-                glow:SetShown(on)
-                -- the IDs pop out under the name
-                local up = on and idLine ~= ""
-                text:ClearAllPoints()
-                text:SetPoint(up and "BOTTOMLEFT" or "LEFT", row, "LEFT", 40, 0)
-                text:SetWidth(math.max(40, box:GetWidth() - 130))
-                ids:SetShown(up)
-                for _, b in ipairs(arrows) do
-                    b:SetAlpha(on and 1 or 0)
+        local dragChips = {} -- the consumables' chips, for drag and drop
+        local startDrag, moving
+        for k, c in ipairs(chips) do
+            local chip = CreateFrame("Button", nil, row)
+            chip:SetSize(c.w, CHIP_H)
+            c.frame = chip
+            chip:SetPoint("TOPLEFT", CHIP_X + c.x, -ROW_PAD - c.y * (CHIP_H + WRAP_GAP))
+            lit(chip)
+            if c.none then
+                local fs = FF.Text(chip)
+                fs:SetPoint("LEFT", 2, 0)
+                fs:SetPoint("RIGHT")
+                fs:SetJustifyH("LEFT")
+                fs:SetWordWrap(false)
+                fs:SetText(muted(c.none))
+                chip:EnableMouse(false)
+            elseif c.add then
+                -- just the plus, and only while the row is under the mouse
+                -- drawn, not a font glyph, so it sits dead centre: two 2px
+                -- bars in a square of even size
+                local bars = {}
+                for n, size in ipairs({ { 10, 2 }, { 2, 10 } }) do
+                    local bar = chip:CreateTexture(nil, "ARTWORK")
+                    bar:SetSize(size[1], size[2])
+                    bar:SetPoint("CENTER")
+                    bars[n] = bar
                 end
-            end
-            local function lit(f)
-                f:HookScript("OnEnter", function() light(true) end)
-                f:HookScript("OnLeave", function() light(false) end)
-            end
-            row:EnableMouse(true)
-            lit(row)
-            local icon, name
-            if e.item then
-                icon, name = C_Item.GetItemIconByID(e.item), itemName(e.item)
-            elseif type(e.buff) == "number" then
-                icon = C_Spell and C_Spell.GetSpellTexture and C_Spell.GetSpellTexture(e.buff)
-                icon, name = icon or 136243, spellName(e.buff) or ("Buff " .. e.buff)
-            else
-                icon, name = 136243, ('Buff named "%s"'):format(tostring(e.buff))
-            end
-            local tex = row:CreateTexture(nil, "ARTWORK")
-            tex:SetSize(30, 30)
-            tex:SetPoint("LEFT")
-            local edge = row:CreateTexture(nil, "BORDER") -- 1px black border
-            edge:SetPoint("TOPLEFT", tex, -1, 1)
-            edge:SetPoint("BOTTOMRIGHT", tex, 1, -1)
-            edge:SetColorTexture(0, 0, 0, 1)
-            tex:SetTexture(icon or 134400)
-            tex:SetTexCoord(0.08, 0.92, 0.08, 0.92)
-            ids:SetPoint("TOPLEFT", row, "LEFT", 40, -1)
-            ids:SetJustifyH("LEFT")
-            ids:SetWordWrap(false)
-            ids:SetText(muted(idLine))
-            text:SetJustifyH("LEFT")
-            text:SetWordWrap(false)
-            text:SetText(name)
-            if e.item or type(e.buff) == "number" then
-                local hit = CreateFrame("Frame", nil, row)
-                -- only over the icon and the text, not the empty space after it
-                local textW = text:GetStringWidth() or 0
-                hit:SetPoint("LEFT")
-                hit:SetSize(math.min(40 + math.ceil(textW), box:GetWidth() - 90), 32)
-                hit:EnableMouse(true)
-                hit.itemID, hit.spellID = e.item, e.buff
-                hit:SetScript("OnEnter", gameTipEnter)
-                hit:SetScript("OnLeave", gameTipLeave)
-                lit(hit)
-            end
-            local rm = iconButton(row, "x", "Remove from this line", function()
-                local line = editList(spec)[i]
-                if e.item then
-                    drop(line.items, e.item)
-                else
-                    drop(line.buffs, e.buff)
+                local plus = { SetTextColor = function(_, r, g, b)
+                    for _, bar in ipairs(bars) do
+                        bar:SetColorTexture(r, g, b, 1)
+                    end
+                end }
+                plus:SetTextColor(C.muted[1], C.muted[2], C.muted[3])
+                for _, bar in ipairs(bars) do
+                    bar:Hide()
                 end
-                -- a line that needs an item is gone with its last one
-                if not t.any and #(line.items or {}) == 0 and #(line.buffs or {}) == 0 then
-                    table.remove(editList(spec), i)
-                end
-                listChanged()
-            end)
-            rm:SetPoint("RIGHT")
-            -- move this consumable up or down inside the line (the bar
-            -- offers the first one you carry); items and buffs each keep
-            -- their own order
-            local group = e.item and "items" or "buffs"
-            local value = e.item or e.buff
-            local function shift(by)
-                local line = editList(spec)[i]
-                local arr = line[group] or {}
-                for k, v in ipairs(arr) do
-                    if v == value then
-                        if arr[k + by] ~= nil then
-                            arr[k], arr[k + by] = arr[k + by], arr[k]
-                            listChanged()
-                        end
-                        return
+                onHover[#onHover + 1] = function(on)
+                    for _, bar in ipairs(bars) do
+                        bar:SetShown(on)
                     end
                 end
+                chip:SetScript("OnEnter", function(self)
+                    rowLit(true)
+                    plus:SetTextColor(C.accent[1], C.accent[2], C.accent[3])
+                    FF.Tip(self, "Add another " .. t.title:lower() .. " this line accepts (any one counts)")
+                end)
+                chip:SetScript("OnLeave", function()
+                    rowLit(false)
+                    plus:SetTextColor(C.muted[1], C.muted[2], C.muted[3])
+                    FF.HideTip()
+                end)
+                chip:SetScript("OnClick", function(self)
+                    pickItem(self, l.t, l.items or {}, false, function(id)
+                        local line = editList(spec)[i]
+                        line.items = line.items or {}
+                        line.items[#line.items + 1] = id
+                        listChanged()
+                    end)
+                end)
+            else
+                local e = c.e
+                FF.Skin(chip, "hover")
+                FF.SetBorder(chip, CHIP_EDGE)
+                local icon = entryLook(e)
+                local tex = chip:CreateTexture(nil, "ARTWORK")
+                tex:SetSize(CHIP_H - 6, CHIP_H - 6)
+                tex:SetPoint("LEFT", 3, 0)
+                local edge = chip:CreateTexture(nil, "BORDER") -- 1px black border
+                edge:SetPoint("TOPLEFT", tex, -1, 1)
+                edge:SetPoint("BOTTOMRIGHT", tex, 1, -1)
+                edge:SetColorTexture(0, 0, 0, 1)
+                tex:SetTexture(icon or 134400)
+                tex:SetTexCoord(0.08, 0.92, 0.08, 0.92)
+                local name = FF.Text(chip)
+                name:SetPoint("LEFT", tex, "RIGHT", 5, 0)
+                name:SetWidth(math.max(10, c.w - 3 - (CHIP_H - 6) - 5 - 2 - X_ROOM))
+                name:SetJustifyH("LEFT")
+                name:SetWordWrap(false)
+                name:SetText(c.name)
+                -- all alike: any one of them counts, and the bar shows each you carry
+                local function paint()
+                    name:SetTextColor(C.text[1], C.text[2], C.text[3])
+                end
+                paint(false)
+                local group = e.item and "items" or "buffs"
+                local value = e.item or e.buff
+                -- remove: an x at the right end, in room kept for it
+                local rm = iconButton(chip, "x", "Remove from this line", nil)
+                rm:SetSize(X_ROOM, CHIP_H - 2)
+                rm:SetPoint("RIGHT", -1, 0)
+                rm:SetScript("OnClick", function()
+                    local line = editList(spec)[i]
+                    drop(line[group], value)
+                    -- a line that needs an item is gone with its last one
+                    if not t.any and #(line.items or {}) == 0 and #(line.buffs or {}) == 0 then
+                        table.remove(editList(spec), i)
+                    end
+                    listChanged()
+                end)
+                rm:SetAlpha(0)
+                -- a 20% wash of the item's quality colour (green, blue...)
+                local function grade()
+                    local q = e.item and C_Item.GetItemQualityByID and C_Item.GetItemQualityByID(e.item)
+                    local qc = q and (ITEM_QUALITY_COLORS and ITEM_QUALITY_COLORS[q])
+                    if not qc then
+                        return false
+                    end
+                    local bg = { C.hover[1] + (qc.r - C.hover[1]) * 0.2, C.hover[2] + (qc.g - C.hover[2]) * 0.2,
+                        C.hover[3] + (qc.b - C.hover[3]) * 0.2, 1 }
+                    chip.baseBg = bg
+                    FF.SetBg(chip, bg)
+                    return true
+                end
+                if not grade() and e.item and Item and Item.CreateFromItemID then
+                    Item:CreateFromItemID(e.item):ContinueOnItemLoad(grade) -- not cached yet
+                end
+                local function hover(on)
+                    paint(on)
+                    rm:SetAlpha(on and 1 or 0)
+                    if moving ~= chip then
+                        FF.SetBorder(chip, on and C.accent or CHIP_EDGE)
+                    end
+                end
+                -- the whole chip turns red while the x is under the mouse
+                local red = { C.hover[1] + (C.bad[1] - C.hover[1]) * 0.35, C.hover[2] + (C.bad[2] - C.hover[2]) * 0.35,
+                    C.hover[3] + (C.bad[3] - C.hover[3]) * 0.35, 1 }
+                rm:HookScript("OnEnter", function()
+                    hover(true)
+                    rowLit(true)
+                    FF.SetBg(chip, red)
+                    FF.SetBorder(chip, C.bad)
+                end)
+                rm:HookScript("OnLeave", function()
+                    hover(false)
+                    rowLit(false)
+                    local bg = chip.baseBg or C.hover
+                    FF.SetBg(chip, bg)
+                end)
+                chip.itemID, chip.spellID = e.item, type(e.buff) == "number" and e.buff or nil
+                chip:SetScript("OnEnter", function(self)
+                    rowLit(true)
+                    hover(true)
+                    if self.itemID or self.spellID then
+                        gameTipEnter(self)
+                    else
+                        GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
+                        GameTooltip:SetText(c.name, 1, 1, 1)
+                    end
+                    local ids = idText(e.item, e.buff)
+                    if ids ~= "" then
+                        GameTooltip:AddLine(ids, C.muted[1], C.muted[2], C.muted[3])
+                    end
+                    if #dragChips > 1 then
+                        GameTooltip:AddLine("Drag to reorder", C.accent[1], C.accent[2], C.accent[3])
+                    end
+                    GameTooltip:Show()
+                end)
+                chip:SetScript("OnLeave", function(self)
+                    rowLit(false)
+                    hover(false)
+                    gameTipLeave()
+                end)
+                -- the bar offers the first one you carry: drag a chip to where
+                -- it should go (items and buffs each keep their own order)
+                chip.group, chip.value, chip.c = group, value, c
+                dragChips[#dragChips + 1] = chip
+                -- picked up after 3px of movement: sooner than the game's own drag
+                chip:SetScript("OnMouseDown", function(self, button)
+                    if button ~= "LeftButton" or moving then
+                        return
+                    end
+                    local x0, y0 = GetCursorPosition()
+                    local s = self:GetEffectiveScale()
+                    row:SetScript("OnUpdate", function()
+                        if not IsMouseButtonDown("LeftButton") then
+                            row:SetScript("OnUpdate", nil)
+                            return
+                        end
+                        local x, y = GetCursorPosition()
+                        if math.abs(x - x0) / s + math.abs(y - y0) / s > 3 then
+                            row:SetScript("OnUpdate", nil)
+                            startDrag(self)
+                        end
+                    end)
+                end)
             end
-            local own = l[group] or {}
-            local pos
-            for k, v in ipairs(own) do
-                if v == value then pos = k break end
-            end
-            local dn = iconButton(row, "down", "Move down in this line", function() shift(1) end)
-            dn:SetPoint("RIGHT", rm, "LEFT")
-            dn:SetShown(pos ~= nil and own[pos + 1] ~= nil)
-            local upb = iconButton(row, "up", "Move up in this line", function() shift(-1) end)
-            upb:SetPoint("RIGHT", dn, "LEFT")
-            upb:SetShown(pos ~= nil and pos > 1)
-            arrows[1], arrows[2] = dn, upb
-            light(false)
-            lit(rm)
-            lit(dn)
-            lit(upb)
         end
 
-        local add = CreateFrame("Button", nil, box)
-        local label = FF.Text(add)
-        label:SetPoint("LEFT", 10, 0)
-        label:SetText("+ Alternative")
-        label:SetTextColor(C.muted[1], C.muted[2], C.muted[3])
-        add:SetSize(math.ceil(label:GetStringWidth()) + 20, CARD_FOOT)
-        add:SetPoint("BOTTOMLEFT")
-        add:SetScript("OnEnter", function(self)
-            label:SetTextColor(C.accent[1], C.accent[2], C.accent[3])
-            FF.Tip(self, "Add another " .. t.title:lower() .. " this line accepts (any one counts)")
-        end)
-        add:SetScript("OnLeave", function()
-            label:SetTextColor(C.muted[1], C.muted[2], C.muted[3])
-            FF.HideTip()
-        end)
-        add:SetScript("OnClick", function(self)
-            pickItem(self, l.t, l.items or {}, false, function(id)
-                local line = editList(spec)[i]
-                line.items = line.items or {}
-                line.items[#line.items + 1] = id
-                listChanged()
+        -- Drag and drop: the chip follows the cursor, the others slide aside
+        -- to open a gap where it will land, and a blue line marks the spot.
+        local bar = row:CreateTexture(nil, "OVERLAY")
+        bar:SetSize(2, CHIP_H + 4)
+        bar:SetColorTexture(C.accent[1], C.accent[2], C.accent[3], 1)
+        bar:Hide()
+        local function spot(x, y)
+            return CHIP_X + x, -ROW_PAD - y * (CHIP_H + WRAP_GAP)
+        end
+        -- where each chip goes, with a gap (ghost) of width gw at index at
+        local function flow(seq, at, gw)
+            local out, x, y, gx, gy = {}, 0, 0, nil, nil
+            local function width(o)
+                return o.w
+            end
+            local function put(w)
+                if x > 0 and x + w > chips.room then
+                    x, y = 0, y + 1
+                end
+                local px, py = x, y
+                x = x + w + CHIP_GAP
+                return px, py
+            end
+            for n = 1, #seq + 1 do
+                if n == at then
+                    gx, gy = put(gw)
+                end
+                if seq[n] then
+                    out[seq[n]] = { put(width(seq[n])) }
+                end
+            end
+            return out, gx, gy
+        end
+        -- glide every chip toward its goal
+        -- (moving: declared above, the chip being dragged)
+        local function glide(elapsed)
+            -- the same speed at any frame rate: most of the way in ~0.1s
+            local k = 1 - math.exp(-(elapsed or 0) * 35)
+            for _, c in ipairs(chips) do
+                if c.goal and c.frame ~= moving then
+                    c.px = c.px + (c.goal[1] - c.px) * k
+                    c.py = c.py + (c.goal[2] - c.py) * k
+                    c.frame:ClearAllPoints()
+                    c.frame:SetPoint("TOPLEFT", c.px, c.py)
+                end
+            end
+        end
+        for _, c in ipairs(chips) do
+            c.px, c.py = spot(c.x, c.y)
+        end
+
+        function startDrag(self)
+            local c = self.c
+            local mine = 0
+            for _, o in ipairs(dragChips) do
+                if o.group == self.group then mine = mine + 1 end
+            end
+            if mine < 2 or moving then
+                return
+            end
+            gameTipLeave()
+            moving = self
+            local level = self:GetFrameLevel()
+            self:SetFrameLevel(level + 20)
+            self:SetAlpha(0.9)
+            FF.SetBorder(self, C.accent)
+            -- everything but the dragged chip, in order
+            local rest, first, before = {}, nil, 0
+            for _, o in ipairs(chips) do
+                if o ~= c then
+                    rest[#rest + 1] = o
+                    if o.frame.group == self.group and not first then first = #rest end
+                end
+            end
+            local s = self:GetEffectiveScale()
+            local cx, cy = GetCursorPosition()
+            local gx, gy = cx / s - c.px - (row:GetLeft() or 0), cy / s - c.py - (row:GetTop() or 0)
+            local at
+            local function place(n)
+                if n == at then return end
+                at = n
+                local goals, hx, hy = flow(rest, n, c.w)
+                for o, p in pairs(goals) do
+                    o.goal = { spot(p[1], p[2]) }
+                end
+                c.goal = { spot(hx, hy) }
+                local bx, by = spot(hx, hy)
+                bar:ClearAllPoints()
+                bar:SetPoint("TOPLEFT", bx - 4, by + 2)
+                bar:Show()
+            end
+            local function finish()
+                row:SetScript("OnUpdate", function(_, elapsed) glide(elapsed) end)
+                bar:Hide()
+                moving = nil
+                -- where it lands, counted within its own group
+                local pos = at - first + 1
+                local arr = editList(spec)[i][self.group] or {}
+                local from
+                for n, v in ipairs(arr) do
+                    if v == self.value then from = n end
+                end
+                C_Timer.After(0.1, function()
+                    row:SetScript("OnUpdate", nil)
+                    -- snap the last bit, so nothing is left a pixel off
+                    for _, o in ipairs(chips) do
+                        if o.goal then
+                            o.px, o.py = o.goal[1], o.goal[2]
+                            o.frame:ClearAllPoints()
+                            o.frame:SetPoint("TOPLEFT", o.px, o.py)
+                        end
+                    end
+                    if from and from ~= pos then
+                        table.remove(arr, from)
+                        table.insert(arr, pos, self.value)
+                        listChanged()
+                    else
+                        self:SetFrameLevel(level)
+                        self:SetAlpha(1)
+                        FF.SetBorder(self, CHIP_EDGE)
+                    end
+                end)
+            end
+            row:SetScript("OnUpdate", function(_, elapsed)
+                if not IsMouseButtonDown("LeftButton") then
+                    finish()
+                    return
+                end
+                local x, y = GetCursorPosition()
+                c.px = x / s - (row:GetLeft() or 0) - gx
+                c.py = y / s - (row:GetTop() or 0) - gy
+                self:ClearAllPoints()
+                self:SetPoint("TOPLEFT", c.px, c.py)
+                -- the dragged chip's middle, in the chip area's terms
+                local mx = c.px + c.w / 2 - CHIP_X
+                local line = math.floor((-(c.py - CHIP_H / 2) - ROW_PAD) / (CHIP_H + WRAP_GAP))
+                local count = 0
+                for n, o in ipairs(rest) do
+                    if o.frame.group == self.group then
+                        -- measured against where they sat before the drag, so
+                        -- a small nudge leaves it in place
+                        if o.y < line or (o.y == line and o.x + o.w / 2 < mx) then
+                            count = count + 1
+                        end
+                    end
+                end
+                place(first + count)
+                glide(elapsed)
             end)
-        end)
+        end
     end
 
-    local function lineCards(L, spec, lines)
+    local function lineRows(L, spec, lines)
         local shown = {}
         for i, l in ipairs(lines) do
             if TYPES[l.t] then
                 shown[#shown + 1] = i
             end
         end
-        for k = 1, #shown, 2 do
-            local a, b = shown[k], shown[k + 1]
-            local h = math.max(cardHeight(lines[a]), b and cardHeight(lines[b]) or 0)
-            L:Custom(h + 8, function(f, width)
-                local w = math.floor((width - 24 - 8) / 2)
-                for c, i in ipairs({ a, b }) do
-                    local box = CreateFrame("Frame", nil, f)
-                    box:SetSize(w, h)
-                    box:SetPoint("TOPLEFT", 12 + (c - 1) * (w + 8), 0)
-                    lineCard(box, spec, lines, i)
-                end
-            end)
+        if #shown == 0 then
+            return
         end
+        local measure = FF.Text(L.parent)
+        measure:Hide()
+        local room = L.width - 24 - CHIP_X - 84
+        local rows, total = {}, 0
+        for _, i in ipairs(shown) do
+            local chips, n = chipLayout(measure, lines[i], room)
+            rows[#rows + 1] = { i = i, chips = chips, h = rowHeight(n) }
+            total = total + rowHeight(n) + ROW_GAP
+        end
+        L:Custom(total + 8, function(f, width)
+            local y = 0
+            for k, r in ipairs(rows) do
+                -- each line its own box, every other one a shade lighter
+                local row = CreateFrame("Frame", nil, f)
+                row:SetPoint("TOPLEFT", 12, -y)
+                row:SetSize(width - 24, r.h)
+                FF.Skin(row, k % 2 == 1 and "card" or "row")
+                lineRow(row, spec, lines, r.i, r.chips)
+                y = y + r.h + ROW_GAP
+            end
+        end)
     end
 
     local function specOptions()
@@ -1783,7 +2104,9 @@ FF.Init("Consumes", function()
         end
         local opts = { { "auto", withIcon("INV_Misc_Book_09", "Read from my talents") } }
         for _, p in ipairs(SPECS[myClass] or {}) do
-            opts[#opts + 1] = { p.key, withIcon(p.icon, p.name .. (p.role and " - " .. p.role or "") .. (userList(p) and "  (edited)" or "")) }
+            -- the role only where it tells specs apart (Tank, Healer), not "... DPS"
+            local role = p.role and p.role ~= "" and not p.role:find("DPS$") and " - " .. p.role or ""
+            opts[#opts + 1] = { p.key, withIcon(p.icon, p.name .. role .. (userList(p) and " *" or "")) }
         end
         return opts
     end
@@ -1805,26 +2128,51 @@ FF.Init("Consumes", function()
                 FF.SetBorder(self, C.accent)
             end)
         end)
-        L:Header("Your consumables")
+        local head = L:Header("Your consumables")
         if SPECS[myClass] then
+            -- a taller header, to hold the spec picker with room around it
+            head:ClearAllPoints()
+            head:SetPoint("TOPLEFT", 14, -(L.cardTop or 0) - 11)
+            L:Space(12)
             if not db.charSpecs[charKey] then
                 db.charSpecs[charKey] = "auto"
             end
-            L:Select("Consumes for", db.charSpecs, charKey, specOptions, {
-                width = 220,
-                tip = "Set from the talent tree you have the most points in the first time this character logs in."
-                    .. " Pick another spec here, or \"Read from my talents\" to check again (feral druids: tank in"
-                    .. " bear form or with the tank role).",
-                onChange = function()
-                    detectOnce()
-                    M.RedrawBar()
-                    FF.RebuildSettings("Consumes")
-                end })
+            -- the spec picker sits at the right end of the header
+            local pick = FF.UI.Dropdown(L.parent, 185, specOptions, function()
+                return db.charSpecs[charKey]
+            end, function(v)
+                db.charSpecs[charKey] = v
+                detectOnce()
+                M.RedrawBar()
+                FF.RebuildSettings("Consumes")
+            end)
+            pick:SetPoint("TOPRIGHT", L.parent, "TOPLEFT", L.width - 14, -((L.cardTop or L.y) + 6))
+            pick:HookScript("OnEnter", function(self)
+                FF.Tip(self, "Which spec's list this is. Set from the talent tree you have the most points in the"
+                    .. " first time this character logs in. Pick another spec here, or \"Read from my talents\" to"
+                    .. " check again (feral druids: tank in bear form or with the tank role).")
+            end)
+            pick:HookScript("OnLeave", function()
+                FF.HideTip()
+            end)
+            L:Track(pick)
+            -- a 30% wash of your class colour over the usual background (mixed
+            -- here so the menu stays solid over the game)
+            local cc = C_ClassColor and C_ClassColor.GetClassColor and C_ClassColor.GetClassColor(myClass)
+                or RAID_CLASS_COLORS and RAID_CLASS_COLORS[myClass]
+            if pick and cc then
+                local function wash(base)
+                    return { base[1] + (cc.r - base[1]) * 0.3, base[2] + (cc.g - base[2]) * 0.3,
+                        base[3] + (cc.b - base[3]) * 0.3, 1 }
+                end
+                FF.SetBg(pick, wash(C.row))
+                pick.ffMenuBg = wash(C.panel)
+            end
         end
         local mine = userList(spec)
-        L:Custom(6, function() end) -- a little room above the cards
+        L:Custom(6, function() end) -- a little room above the list
         local lines = mine or templateLines(spec)
-        lineCards(L, spec, lines)
+        lineRows(L, spec, lines)
         if #lines == 0 then
             L:Desc("The list is empty - add a line.")
         end
@@ -1882,17 +2230,56 @@ FF.Init("Consumes", function()
             { width = 220, dep = onBar, onChange = redraw,
             tip = "What happens to the button of a buff you already have. It comes back when the buff is about to run out (see 'counts as expiring')." })
 
-        L:Header("Bar appearance")
+        L:Header("Icon")
         L:Slider("Icon size", db, "barSize", 20, 64, 2, { width = W, dep = onBar, onChange = redraw, fmt = px,
             tip = "How big each button on the bar is." })
         L:Slider("Icon spacing", db, "barSpacing", 0, 12, 1, { width = W, dep = onBar, onChange = redraw, fmt = px,
             tip = "The gap between the buttons." })
-        L:Slider("Icon border", db, "barBorder", 0, 3, 1, { width = W, dep = onBar, onChange = redraw, fmt = px,
-            tip = "How thick the edge around each button is. 0 = no border." })
+        L:Slider("Alpha", db, "barAlpha", 10, 100, 5, { width = W, dep = onBar, onChange = redraw,
+            fmt = function(v) return v .. "%" end,
+            tip = "How see-through the buttons are, border and count included. 100% = solid." })
+        L:Slider("Zoom", db, "barZoom", 0, 50, 5, { width = W, dep = onBar, onChange = redraw,
+            fmt = function(v) return v .. "%" end,
+            tip = "Zooms into the icon picture, cutting off its edges." })
+        L:Slider("Border size", db, "barBorder", 0, 16, 1, { width = W, dep = onBar, fmt = px,
+            onChange = function() redraw() L:Refresh() end, -- style and colour wake up past 0
+            tip = "How thick the border around each button is. 0 = no border." })
+        local hasBorder = function()
+            if not db.bar then
+                return false
+            end
+            return db.barBorder > 0, "Set Border size above 0 px first."
+        end
+        L:Select("Border style", db, "barBorderStyle", FF.BorderChoices, { width = 220, dep = hasBorder, onChange = redraw,
+            tip = "Solid is a plain edge. The others are border textures, as in ForeverAuras (which isn't needed). Textured ones look best with a bigger border size." })
+        local C = FF.C.border
+        L:Color("Border color", db, "barBorderColor", { r = C[1], g = C[2], b = C[3], a = C[4] or 1 },
+            { dep = hasBorder, onChange = redraw, alpha = true, reset = true,
+            tip = "The colour of the border. Textured borders are tinted with it." })
         L:Toggle("Show type above each icon", db, "barLabel", { dep = onBar, onChange = redraw,
             tip = "Writes Flask, Elixir, Food and so on above each button." })
         L:Toggle("Show tooltips on the bar", db, "barTips", { dep = onBar,
             tip = "Hovering a bar button shows the item and how many you carry" })
+
+        L:Header("Text")
+        L:Select("Font", db, "barFont", FF.FontChoices, { width = 220, dep = onBar, onChange = redraw,
+            tip = "The font of the count on each button." })
+        L:Select("Outline", db, "barOutline", { { "outline", "Outline" }, { "slug", "Outline (Slug)" }, { "thick", "Thick outline" },
+            { "thickslug", "Thick outline (Slug)" }, { "shadow", "Shadow" }, { "none", "None" } },
+            { width = 220, dep = onBar, onChange = redraw, tip = "The edge around the count, so it reads on any icon." })
+        L:Color("Text color", db, "barTextColor", { r = 1, g = 1, b = 1, a = 1 },
+            { dep = onBar, onChange = redraw, alpha = true, reset = true, tip = "The colour of the count." })
+        L:Slider("Font size", db, "barTextSize", 8, 24, 1, { width = W, dep = onBar, onChange = redraw, fmt = px,
+            tip = "How big the count is." })
+        L:Select("Anchor", db, "barTextAnchor", {
+            { "TOPLEFT", "Top left" }, { "TOP", "Top" }, { "TOPRIGHT", "Top right" },
+            { "LEFT", "Left" }, { "CENTER", "Center" }, { "RIGHT", "Right" },
+            { "BOTTOMLEFT", "Bottom left" }, { "BOTTOM", "Bottom" }, { "BOTTOMRIGHT", "Bottom right" },
+        }, { width = 220, dep = onBar, onChange = redraw, tip = "Where on the icon the count sits." })
+        L:Slider("X offset", db, "barTextX", -20, 20, 1, { width = W, dep = onBar, onChange = redraw, fmt = px,
+            tip = "Moves the count left (-) or right (+)." })
+        L:Slider("Y offset", db, "barTextY", -20, 20, 1, { width = W, dep = onBar, onChange = redraw, fmt = px,
+            tip = "Moves the count down (-) or up (+)." })
 
         L:Header("Add by ID (advanced)")
         L:HeaderButton("List my buffs + IDs", function() FF.Run("cons buffs") end, "Prints every buff you have now with its spell ID")
