@@ -416,7 +416,7 @@ FF.Init("ItemSwaps", function()
         L:Select("Outline", shared, "outline",
             { { "NONE", "None" }, { "OUTLINE", "Outline" }, { "THICK", "Thick" }, { "SLUG", "Slug" } }, { width = DW })
         L:Color("Swipe color", shared, "swipeColor", DEFAULTS.swipeColor, { alpha = true, reset = true })
-        L:Toggle("Grey out icon", shared, "desat", { tip = "Takes the color out of an icon while it is on cooldown.", onChange = M.UpdateAll })
+        L:Toggle("Desaturate Cooldown", shared, "desat", { tip = "Takes the color out of an icon while it is on cooldown.", onChange = M.UpdateAll })
 
         L:Header("Picker")
         L:Toggle("Open on hover", shared, "hoverOpen", { tip = "Opens the picker as soon as the mouse is on a slot." })
@@ -456,9 +456,6 @@ FF.Init("ItemSwaps", function()
         end, { width = DW, tip = "Ticked items are left out of the picker. Alt-click an item in the picker also hides it." })
 
         L:Header("General")
-        L:Toggle("Minimap button", inverted(shared), "minimapHide", { onChange = function() M.UpdateMinimapButton() end })
-        L:Toggle("Class-colored window", shared, "classWindow", { tip = "Tints this settings window in your class color.",
-            onChange = function() M.PaintWindow() end })
         L:Select("Profile", proxy(function() return M.Profile() end, function(_, v)
             if v ~= M.Profile() then
                 M.UseProfile(v)
@@ -815,29 +812,6 @@ FF.Init("ItemSwaps", function()
             L.y = L.y - 6
         end
     end
-
-    ---------------------------------------------------------------------------
-    -- The settings window itself, in your class color
-    ---------------------------------------------------------------------------
-    local window, tinted
-    function M.PaintWindow()
-        local db = M.DB()
-        if not window then
-            return
-        end
-        if db.classWindow or tinted then
-            local _, class = UnitClass("player")
-            local c = C_ClassColor and C_ClassColor.GetClassColor and C_ClassColor.GetClassColor(class)
-                or RAID_CLASS_COLORS and RAID_CLASS_COLORS[class]
-            tinted = db.classWindow and c and true or false
-            FF.SetBg(window, tinted and { 0.05 + c.r * 0.1, 0.05 + c.g * 0.1, 0.05 + c.b * 0.1, 1 } or { C.bg[1], C.bg[2], C.bg[3], 1 })
-            FF.SetBorder(window, tinted and { c.r, c.g, c.b, 1 } or C.border)
-        end
-    end
-    FF.On("FF_OPTIONS", function(_, win)
-        window = win
-        M.PaintWindow()
-    end)
 
     FF.Settings("ItemSwaps", function(L, tab)
         if tab == 1 then

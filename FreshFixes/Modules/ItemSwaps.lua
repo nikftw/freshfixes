@@ -68,8 +68,6 @@ FF.Init("ItemSwaps", function()
         hoverOpen = false,      -- open the trinket picker just by hovering a slot
         hoverClose = 0.2,       -- Hover open: seconds before the picker closes once the mouse leaves
         noTooltip = true,       -- no item tooltip when hovering the bar or picker
-        minimapHide  = false,   -- hide the minimap button
-        minimapAngle = 220,     -- where it sits around the minimap, in degrees
         showMode = "always",    -- "always" or "combat" (bar only shown in combat)
         oocAlpha = 1,           -- out-of-combat fade, as a share of Opacity
         autoSwap = true,        -- swap on-use trinkets out while on cooldown
@@ -91,7 +89,6 @@ FF.Init("ItemSwaps", function()
         pins     = {},          -- [weapon slot] = { itemID, ... }: combat swap buttons
         where    = {},          -- where the bars don't show (FF.ShowsHere)
         barPos   = {},          -- [bar] = position, for every bar but the trinket one (pos)
-        classWindow = false,    -- tint the options window with your class color
         locked   = true,
         pos      = nil,         -- { point, relPoint, x, y }; nil = DefaultPos()
     }
@@ -1174,13 +1171,12 @@ FF.Init("ItemSwaps", function()
         if not btn then return end
         local slotID = btn.slotID
         local tex = GetInventoryItemTexture("player", slotID)
-        local ghost  -- off hand taken by a two-hander: show that, faded
-        if slotID == 17 and not tex and SV(17, "dim") ~= false and IsTwoHand(GetInventoryItemID("player", 16)) then
-            ghost = GetInventoryItemTexture("player", 16)
-        end
-        btn.icon:SetTexture(tex or ghost or SLOT[slotID].tex)
+        -- off hand taken by a two-hander: the empty slot, faded a bit more
+        local blocked = slotID == 17 and not tex and SV(17, "dim") ~= false
+            and IsTwoHand(GetInventoryItemID("player", 16))
+        btn.icon:SetTexture(tex or SLOT[slotID].tex)
         btn.icon:SetDesaturated(tex == nil)
-        btn.icon:SetAlpha(tex and 1 or ghost and 0.3 or 0.4)
+        btn.icon:SetAlpha(tex and 1 or blocked and 0.25 or 0.4)
         -- Back to the normal swipe; ShowProc tints it while a proc buff is up.
         if btn.procMode then
             btn.procMode = nil
@@ -1633,7 +1629,6 @@ FF.Init("ItemSwaps", function()
         ApplyLayout()
         ApplyPosition()
         for _, b in pairs(buttons) do ApplyClickMode(b) end
-        M.UpdateMinimapButton()
         UpdateAll()
         M.RebuildPage()
         C_Timer.After(0.5, CarrotUpdate)
@@ -1692,18 +1687,7 @@ FF.Init("ItemSwaps", function()
         StaticPopup_Show("FRESHFIXES_ITEMSWAPS", text, nil, fn)
     end
 
-    -------------------------------------------------------------------------------
-    --  Minimap button. Left-click: settings. Right-click: rules. Drag: move it.
-    -------------------------------------------------------------------------------
-    local minimapBtn
-
-    local function PlaceMinimapButton()
-        local a = math.rad(db.minimapAngle or 220)
-        local r = Minimap:GetWidth() / 2 + 5
-        minimapBtn:ClearAllPoints()
-        minimapBtn:SetPoint("CENTER", Minimap, "CENTER", math.cos(a) * r, math.sin(a) * r)
-    end
-
+    -- The addon compartment: left-click opens the settings, right-click the rules
     local function MinimapClick(button)
         if button == "RightButton" then
             M.OpenPage(3)
@@ -1711,78 +1695,6 @@ FF.Init("ItemSwaps", function()
             M.OpenPage()
         end
     end
-
-    local function CreateMinimapButton()
-        local b = CreateFrame("Button", "FreshFixesSwapMinimap", Minimap)
-        b:SetSize(31, 31)
-        b:SetFrameStrata("MEDIUM")
-        b:SetFrameLevel(8)
-        b:RegisterForClicks("LeftButtonUp", "RightButtonUp")
-        b:RegisterForDrag("LeftButton")
-        b:SetHighlightTexture("Interface\\Minimap\\UI-Minimap-ZoomButton-Highlight")
-
-        local bg = b:CreateTexture(nil, "BACKGROUND")
-        bg:SetSize(20, 20)
-        bg:SetPoint("TOPLEFT", 7, -5)
-        bg:SetTexture("Interface\\Minimap\\UI-Minimap-Background")
-
-        local icon = b:CreateTexture(nil, "ARTWORK")
-        icon:SetSize(20, 20)
-        icon:SetPoint("TOPLEFT", 6, -6)
-        icon:SetTexture(FF.MEDIA .. "ItemSwaps")
-        if b.CreateMaskTexture and icon.AddMaskTexture then -- round, like other minimap buttons
-            local mask = b:CreateMaskTexture()
-            mask:SetTexture("Interface\\CharacterFrame\\TempPortraitAlphaMask",
-                "CLAMPTOBLACKADDITIVE", "CLAMPTOBLACKADDITIVE")
-            mask:SetAllPoints(icon)
-            icon:AddMaskTexture(mask)
-        end
-        b.icon = icon
-
-        local border = b:CreateTexture(nil, "OVERLAY")
-        border:SetSize(53, 53)
-        border:SetPoint("TOPLEFT")
-        border:SetTexture("Interface\\Minimap\\MiniMap-TrackingBorder")
-
-        b:SetScript("OnClick", function(_, button) MinimapClick(button) end)
-        b:SetScript("OnMouseDown", function() icon:SetPoint("TOPLEFT", 7, -7) end)
-        b:SetScript("OnMouseUp", function() icon:SetPoint("TOPLEFT", 6, -6) end)
-        b:SetScript("OnDragStart", function(self)
-            self:SetScript("OnUpdate", function()
-                local mx, my = Minimap:GetCenter()
-                local s = Minimap:GetEffectiveScale()
-                local cx, cy = GetCursorPosition()
-                db.minimapAngle = math.deg(math.atan2(cy / s - my, cx / s - mx))
-                PlaceMinimapButton()
-            end)
-            GameTooltip:Hide()
-        end)
-        b:SetScript("OnDragStop", function(self)
-            self:SetScript("OnUpdate", nil)
-            icon:SetPoint("TOPLEFT", 6, -6)
-        end)
-        b:SetScript("OnEnter", function(self)
-            GameTooltip:SetOwner(self, "ANCHOR_LEFT")
-            GameTooltip:SetText("Item Swaps", 1, 1, 1)
-            GameTooltip:AddLine("Left-click: options", 0.8, 0.8, 0.8)
-            GameTooltip:AddLine("Right-click: rules", 0.8, 0.8, 0.8)
-            GameTooltip:AddLine("Drag: move", 0.8, 0.8, 0.8)
-            GameTooltip:Show()
-        end)
-        b:SetScript("OnLeave", GameTooltip_Hide)
-        minimapBtn = b
-    end
-
-    local function UpdateMinimapButton()
-        if db.minimapHide then
-            if minimapBtn then minimapBtn:Hide() end
-            return
-        end
-        if not minimapBtn then CreateMinimapButton() end
-        PlaceMinimapButton()
-        minimapBtn:Show()
-    end
-    M.UpdateMinimapButton = UpdateMinimapButton
 
     -------------------------------------------------------------------------------
     --  Slash commands
@@ -1797,7 +1709,6 @@ FF.Init("ItemSwaps", function()
         print("  /tb click          – swap left/right click (use vs. pick)")
         print("  /tb reset          – reset position")
         print("  /tb rules          – the rules")
-        print("  /tb minimap        – show / hide the minimap button")
         print("  /tb profile [name] – list profiles, or switch to one")
         print("  /tb fire <name>    – set off rules with a Command trigger")
     end
@@ -1814,10 +1725,6 @@ FF.Init("ItemSwaps", function()
             ShowHelp()
         elseif cmd == "adv" or cmd == "advanced" or cmd == "rules" then
             M.OpenPage(3)
-        elseif cmd == "minimap" then
-            db.minimapHide = not db.minimapHide
-            UpdateMinimapButton()
-            M.RebuildPage()
         elseif cmd == "fire" then
             -- Command trigger for rules: /tb fire <name>
             M.RemoteFire(arg)
@@ -1983,7 +1890,6 @@ FF.Init("ItemSwaps", function()
     end)
 
     RegisterWithEllesmereUI()
-    UpdateMinimapButton()
     if AddonCompartmentFrame and AddonCompartmentFrame.RegisterAddon then
         AddonCompartmentFrame:RegisterAddon({ text = "Item Swaps", icon = FF.MEDIA .. "ItemSwaps", notCheckable = true,
             func = function(_, info) MinimapClick(type(info) == "table" and info.buttonName) end })
