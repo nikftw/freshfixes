@@ -662,7 +662,7 @@ FF.Init("Groups", function()
             { "Apply", function() M.Apply() end, "Needs raid lead or assist, out of combat" },
             { "Export", function() M.Export() end, "Copy the raid's current groups as a layout string" },
         })
-        local status = L:Custom(20, function(f)
+        local status = L:Custom(24, function(f)
             f.text = FF.Text(f, "small")
             f.text:SetPoint("LEFT", 12, 0)
         end)

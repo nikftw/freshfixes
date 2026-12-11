@@ -829,8 +829,32 @@ FF.Init("DebuffTracker", function()
     end, "lock/unlock the debuff tracker")
 
     FF.Settings("DebuffTracker", function(L)
-        L:Header("Debuff Tracker")
-        L:Desc("Icons for core raid debuffs on your enemy target. Grey = missing, red = lower rank or not yet 5 Sunders, green = full-strength debuff up. Works in combat: the game draws the lit icons itself. Changes made during combat apply when it ends.")
+        L:Header("Debuff Tracker", "Grey = Missing\nRed = Lower rank / Not max stacks\nGreen = Good")
+        L:Columns(2)
+        L:Toggle("Always show", db, "alwaysShow", {
+            tip = "Off: the icons only show in combat while you have a target (and while the frame is unlocked or previewing).",
+            onChange = applyVisibility,
+        })
+        L:Slider("Icon size", db, "iconSize", 16, 64, 1, {
+            onChange = M.Refresh,
+            fmt = function(v) return tostring(v) end,
+        })
+        L:Toggle("Show duration text", db, "showDuration", {
+            onChange = function()
+                M.Apply()
+            end,
+        })
+        L:Slider("Duration text size", db, "textSize", 8, 28, 1, {
+            onChange = M.Refresh,
+            fmt = function(v) return tostring(v) end,
+            dep = function() return db.showDuration end,
+        })
+        L:Toggle("Green tint when a debuff is up", db, "goodTint", {
+            tip = "Off: a full-strength debuff shows in its normal icon colours instead of green. Missing ones stay grey, weak ones red.",
+            onChange = function()
+                M.Apply()
+            end,
+        })
         L:Buttons({
             {
                 "Unlock / lock frame",
@@ -841,34 +865,12 @@ FF.Init("DebuffTracker", function()
                 end,
             },
         })
-        L:Toggle("Always show", db, "alwaysShow", {
-            tip = "Off: the icons only show in combat while you have a target (and while the frame is unlocked or previewing).",
-            onChange = applyVisibility,
-        })
-        L:Toggle("Show duration text", db, "showDuration", {
-            onChange = function()
-                M.Apply()
-            end,
-        })
-        L:Toggle("Green tint when a debuff is up", db, "goodTint", {
-            tip = "Off: a full-strength debuff shows in its normal icon colours instead of green. Missing ones stay grey, weak ones red.",
-            onChange = function()
-                M.Apply()
-            end,
-        })
-        L:Slider("Icon size", db, "iconSize", 16, 64, 1, {
-            onChange = M.Refresh,
-            fmt = function(v) return tostring(v) end,
-        })
-        L:Slider("Duration text size", db, "textSize", 8, 28, 1, {
-            onChange = M.Refresh,
-            fmt = function(v) return tostring(v) end,
-            dep = function() return db.showDuration end,
-        })
 
         L:Header("Built-in debuffs")
+        L:Columns(2)
         for _, slot in ipairs(BUILTIN) do
             L:Toggle(slot.label, db.show, slot.key, {
+                icon = slot.icon,
                 onChange = function()
                     M.Apply()
                 end,
@@ -877,7 +879,8 @@ FF.Init("DebuffTracker", function()
 
         L:Header("Custom debuffs")
         L:Desc("Add a harmful spell by Forever spell ID (every rank you want lit needs its own ID).")
-        L:Input("Spell ID", pendingCustom, "id")
+        L:Columns(2)
+        L:Input("Spell ID", pendingCustom, "id", { width = 120 })
         L:Buttons({
             {
                 "Add custom debuff",

@@ -5,11 +5,11 @@ local _, FF = ...
 local box
 
 local function build()
-    local f = FF.UI.Window("TextBox", "", 600, 440, { strata = "DIALOG" })
+    local f = FF.UI.Window("TextBox", "", 690, 506, { strata = "DIALOG", big = true })
 
     local area = CreateFrame("Frame", nil, f)
-    area:SetPoint("TOPLEFT", 8, -(FF.UI.TITLE_H + 8))
-    area:SetPoint("BOTTOMRIGHT", -8, 40)
+    area:SetPoint("TOPLEFT", 8, -(f.titleH + 8))
+    area:SetPoint("BOTTOMRIGHT", -8, 44)
     FF.Skin(area, "panel")
 
     local scroll = FF.UI.Scroll(area)
@@ -19,9 +19,9 @@ local function build()
     local edit = CreateFrame("EditBox", nil, scroll.child)
     edit:SetMultiLine(true)
     edit:SetAutoFocus(false)
-    edit:SetFontObject(FF.Fonts.normal)
+    edit:SetFontObject(FF.FontsFor(f).input)
     edit:SetPoint("TOPLEFT")
-    edit:SetWidth(570)
+    edit:SetWidth(660)
     edit:SetScript("OnEscapePressed", function()
         f:Hide()
     end)

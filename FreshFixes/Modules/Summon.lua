@@ -82,7 +82,7 @@ FF.Init("Summon", function()
             return
         end
         if not win then
-            win = FF.ListWindow("Summon", "Summon queue", db.width, 20)
+            win = FF.ListWindow("Summon", "Summon queue", db.width, 20, true)
             win:SetTitleShown(db.showTitle)
         end
         local rows, here = {}, myZone()
@@ -274,7 +274,7 @@ FF.Init("Summon", function()
                 return
             end
             if not win then
-                win = FF.ListWindow("Summon", "Summon queue", db.width, 20)
+                win = FF.ListWindow("Summon", "Summon queue", db.width, 20, true)
                 win:SetTitleShown(db.showTitle)
             end
             local here = "|cff00ff00here|r"

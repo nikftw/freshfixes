@@ -15,6 +15,7 @@ TextBox.lua
 UI.lua
 Movers.lua
 Group.lua
+WindowOptions.lua
 Options.lua
 Profiles.lua
 

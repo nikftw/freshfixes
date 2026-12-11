@@ -237,6 +237,47 @@ function FF.InGroupContent()
     return inside and (kind == "party" or kind == "raid") or false
 end
 
+function FF.InBattleground()
+    return select(2, IsInInstance()) == "pvp"
+end
+
+-- "Where to show" choices (Layout:Where): who you are with and where you are.
+-- A setting keeps what is unticked: off = { [key] = true }.
+FF.WHERE = {
+    { title = "Group", { "solo", "Solo" }, { "party", "Party" }, { "raid", "Raid group" } },
+    { title = "Place", { "world", "Open world" }, { "dungeon", "Dungeons" }, { "raidzone", "Raid instances" },
+        { "pvp", "Battlegrounds" } },
+}
+local PLACES = { party = "dungeon", scenario = "dungeon", raid = "raidzone", pvp = "pvp", arena = "pvp" }
+
+-- Shown here? Both your group and the place have to be ticked.
+function FF.ShowsHere(off)
+    local group = IsInRaid() and "raid" or IsInGroup() and "party" or "solo"
+    local inside, kind = IsInInstance()
+    local place = inside and PLACES[kind] or "world"
+    return not (off[group] or off[place])
+end
+
+-- "Everywhere", "Nowhere" or what is ticked, for the dropdown
+function FF.WhereText(off)
+    local parts = {}
+    for _, section in ipairs(FF.WHERE) do
+        local on = {}
+        for _, c in ipairs(section) do
+            if not off[c[1]] then
+                on[#on + 1] = c[2]
+            end
+        end
+        if #on == 0 then
+            return "Nowhere"
+        end
+        if #on < #section then
+            parts[#parts + 1] = table.concat(on, ", ")
+        end
+    end
+    return #parts > 0 and table.concat(parts, " / ") or "Everywhere"
+end
+
 -- Unit frames: the unit a raid / party frame shows. Blizzard and oUF keep it
 -- in a field, secure group buttons (most raid-frame add-ons) in the "unit"
 -- attribute.

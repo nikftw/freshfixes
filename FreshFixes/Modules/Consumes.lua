@@ -18,6 +18,7 @@ FF.Init("Consumes", function()
         barSize = 36, barSeconds = 30, barLabel = false,
         barSpacing = 0, barActive = "hide", barMode = "always", barBorder = 0, barLocked = true,
     })
+    db.barOff = db.barOff or {} -- where the bar doesn't show (FF.ShowsHere)
     db.specs = db.specs or {} -- [class] = spec key, or "auto" (older: one choice per class)
     -- [character] = spec key, read from the talent tree with the most points
     -- the first time the talents can be read; "auto" = read it again
@@ -204,32 +205,32 @@ FF.Init("Consumes", function()
     -- when tanking (bear form or tank role) / not tanking
     local SPECS = {
         WARRIOR = {
-            { key = "arms", name = "Arms", role = "Melee DPS", tab = 1,
+            { key = "arms", name = "Arms", role = "Melee DPS", tab = 1, icon = "Ability_Warrior_SavageBlow",
                 { "flask", "Flask of Natural Aggression", "Flask of Natural Precision" }, S.agi, S.str,
                 { "food", "Smoked Desert Dumplings", "Bear Bruscitti", "Steaming Stag Steak", "Poached Sunscale Salmon", "Mightfish Steak" },
                 S.stone, S.stoneOH, S.roids, S.ap },
-            { key = "fury", name = "Fury", role = "Melee DPS", tab = 2,
+            { key = "fury", name = "Fury", role = "Melee DPS", tab = 2, icon = "Ability_Warrior_InnerRage",
                 { "flask", "Flask of Natural Aggression", "Flask of Natural Precision" }, S.agi, S.str,
                 { "food", "Smoked Desert Dumplings", "Bear Bruscitti", "Steaming Stag Steak", "Poached Sunscale Salmon", "Mightfish Steak" },
                 S.stone, S.stoneOH, S.roids, S.ap },
-            { key = "prot", name = "Protection", role = "Tank", tab = 3,
+            { key = "prot", name = "Protection", role = "Tank", tab = 3, icon = "Ability_Warrior_DefensiveStance",
                 { "flask", "Flask of the Titans" }, S.agi, S.tankHp, S.str, S.tankFood, S.tankDrink,
                 S.stone, { "buff", "Lung Juice Cocktail" }, S.ap },
         },
         ROGUE = {
-            { key = "assassination", name = "Assassination", role = "Melee DPS", tab = 1,
+            { key = "assassination", name = "Assassination", role = "Melee DPS", tab = 1, icon = "Ability_Rogue_Eviscerate",
                 { "flask", "Flask of Natural Aggression", "Flask of Natural Precision" }, S.agi, S.str,
                 { "food", "Flank au Poivre", "Swiftstrike Steak", "Poached Sunscale Salmon", "Mightfish Steak" },
                 { "weapon", "Instant Poison VI", "Dense Sharpening Stone", "Elemental Sharpening Stone" },
                 { "offhand", "Deadly Poison V", "Dense Sharpening Stone", "Elemental Sharpening Stone" },
                 { "carry", "Thistle Tea" }, S.ap, S.scorpok },
-            { key = "combat", name = "Combat", role = "Melee DPS", tab = 2,
+            { key = "combat", name = "Combat", role = "Melee DPS", tab = 2, icon = "Ability_BackStab",
                 { "flask", "Flask of Natural Precision", "Flask of Natural Aggression" }, S.agi, S.str,
                 { "food", "Poached Sunscale Salmon", "Mightfish Steak", "Flank au Poivre", "Swiftstrike Steak" },
                 { "weapon", "Instant Poison VI", "Elemental Sharpening Stone", "Dense Sharpening Stone" },
                 { "offhand", "Deadly Poison V", "Elemental Sharpening Stone", "Dense Sharpening Stone" },
                 { "carry", "Thistle Tea" }, S.ap, S.scorpok },
-            { key = "subtlety", name = "Subtlety", role = "Melee DPS", tab = 3,
+            { key = "subtlety", name = "Subtlety", role = "Melee DPS", tab = 3, icon = "Ability_Stealth",
                 { "flask", "Flask of Natural Precision", "Flask of Natural Aggression" }, S.agi, S.str,
                 { "food", "Poached Sunscale Salmon", "Mightfish Steak", "Flank au Poivre", "Swiftstrike Steak" },
                 { "weapon", "Instant Poison VI", "Dense Sharpening Stone", "Elemental Sharpening Stone" },
@@ -237,15 +238,22 @@ FF.Init("Consumes", function()
                 { "carry", "Thistle Tea" }, S.ap, S.scorpok },
         },
         HUNTER = {
-            { key = "bm", name = "Beast Mastery", role = "Ranged DPS", tab = 1,
+            { key = "bm", name = "Beast Mastery", role = "Ranged DPS", tab = 1, icon = "Ability_Hunter_BeastTaming",
                 { "flask", "Flask of Natural Aggression", "Flask of Natural Precision" }, S.agi, S.str, S.mageblood,
                 { "food", "Flank au Poivre", "Swiftstrike Steak", "Jungle Stew", "Tender Wolf Steak" },
                 { "weapon", "Lesser Mana Oil" }, S.ap, S.scorpok },
-            { key = "mm", name = "Marksmanship", role = "Ranged DPS", tab = 2,
+            { key = "mm", name = "Marksmanship", role = "Ranged DPS", tab = 2, icon = "Ability_Marksmanship",
                 { "flask", "Flask of Natural Aggression", "Flask of Natural Precision" }, S.agi, S.str, S.mageblood,
                 { "food", "Flank au Poivre", "Swiftstrike Steak", "Jungle Stew", "Tender Wolf Steak" },
                 { "weapon", "Lesser Mana Oil" }, S.ap, S.scorpok },
-            { key = "survival", name = "Survival", role = "Melee / Ranged DPS", tab = 3,
+            -- picked when the talents say Survival; keeps the old key so saved edits stay
+            { key = "survival", name = "Survival - Weaving", tab = 3, icon = "Ability_Hunter_SwiftStrike",
+                { "flask", "Flask of Natural Aggression", "Flask of Natural Precision" }, S.agi, S.str, S.mageblood, S.spell, S.fire,
+                { "food", "Flank au Poivre", "Swiftstrike Steak", "Poached Sunscale Salmon", "Mightfish Steak" },
+                { "weapon", "Elemental Sharpening Stone", "Dense Sharpening Stone" },
+                { "offhand", "Dense Sharpening Stone", "Elemental Sharpening Stone" },
+                S.ap, S.scorpok },
+            { key = "survivalMelee", name = "Survival - Melee", tab = 3, icon = "Ability_Hunter_SwiftStrike",
                 { "flask", "Flask of Natural Aggression", "Flask of Natural Precision" }, S.agi, S.str, S.mageblood, S.spell, S.fire,
                 { "food", "Flank au Poivre", "Swiftstrike Steak", "Poached Sunscale Salmon", "Mightfish Steak" },
                 { "weapon", "Elemental Sharpening Stone", "Dense Sharpening Stone" },
@@ -253,80 +261,80 @@ FF.Init("Consumes", function()
                 S.ap, S.scorpok },
         },
         MAGE = {
-            { key = "arcane", name = "Arcane", role = "Caster DPS", tab = 1,
+            { key = "arcane", name = "Arcane", role = "Caster DPS", tab = 1, icon = "Spell_Holy_MagicalSentry",
                 { "flask", "Flask of Supreme Power" }, S.spell, S.mageblood, S.crit, S.casterFood,
                 { "weapon", "Brilliant Wizard Oil", "Wizard Oil", "Scroll of Imbue Precision" },
                 { "carry", "Mana Ruby" }, S.cortex },
-            { key = "fire", name = "Fire", role = "Caster DPS", tab = 2,
+            { key = "fire", name = "Fire", role = "Caster DPS", tab = 2, icon = "Spell_Fire_FlameBolt",
                 { "flask", "Flask of Supreme Power" }, S.spell, S.fire, S.mageblood, S.crit, S.casterFood,
                 { "weapon", "Brilliant Wizard Oil", "Wizard Oil", "Scroll of Imbue Precision" },
                 { "carry", "Mana Ruby" }, S.cortex },
-            { key = "frost", name = "Frost", role = "Caster DPS", tab = 3,
+            { key = "frost", name = "Frost", role = "Caster DPS", tab = 3, icon = "Spell_Frost_FrostBolt02",
                 { "flask", "Flask of Supreme Power" }, S.spell, { "elixir", "Elixir of Frost Power" }, S.mageblood, S.crit, S.casterFood,
                 { "weapon", "Brilliant Wizard Oil", "Wizard Oil", "Scroll of Imbue Precision" },
                 { "carry", "Mana Ruby" }, S.cortex },
         },
         WARLOCK = {
-            { key = "affliction", name = "Affliction", role = "Caster DPS", tab = 1,
+            { key = "affliction", name = "Affliction", role = "Caster DPS", tab = 1, icon = "Spell_Shadow_DeathCoil",
                 { "flask", "Flask of Supreme Power" }, S.spell, S.shadow, S.mageblood, S.crit, S.casterFood,
                 { "weapon", "Brilliant Wizard Oil", "Wizard Oil", "Major Spellstone" }, S.cortex },
-            { key = "demonology", name = "Demonology", role = "Caster DPS", tab = 2,
+            { key = "demonology", name = "Demonology", role = "Caster DPS", tab = 2, icon = "Spell_Shadow_Metamorphosis",
                 { "flask", "Flask of Supreme Power" }, S.spell, S.shadow, S.fire, S.mageblood, S.crit, S.casterFood,
                 { "weapon", "Brilliant Wizard Oil", "Wizard Oil", "Major Firestone" }, S.cortex },
-            { key = "destruction", name = "Destruction", role = "Caster DPS", tab = 3,
+            { key = "destruction", name = "Destruction", role = "Caster DPS", tab = 3, icon = "Spell_Shadow_RainOfFire",
                 { "flask", "Flask of Supreme Power" }, S.spell, S.shadow, S.mageblood, S.crit, S.casterFood, S.oil, S.cortex },
         },
         PRIEST = {
-            { key = "discipline", name = "Discipline", role = "Healer", tab = 1,
+            { key = "discipline", name = "Discipline", role = "Healer", tab = 1, icon = "Spell_Holy_WordFortitude",
                 { "flask", "Flask of Distilled Wisdom", "Flask of Natural Swiftness" }, S.cleric, S.mageblood, S.crit,
                 S.phalanx, S.trollsBlood, S.healerFood, S.healOil, S.cortex },
-            { key = "holy", name = "Holy", role = "Healer", tab = 2,
+            { key = "holy", name = "Holy", role = "Healer", tab = 2, icon = "Spell_Holy_HolyBolt",
                 { "flask", "Flask of Distilled Wisdom", "Flask of Natural Swiftness" }, S.cleric, S.mageblood, S.crit,
                 S.phalanx, S.trollsBlood, S.healerFood, S.healOil, S.cortex },
-            { key = "shadow", name = "Shadow", role = "Caster DPS", tab = 3,
+            { key = "shadow", name = "Shadow", role = "Caster DPS", tab = 3, icon = "Spell_Shadow_ShadowWordPain",
                 { "flask", "Flask of Supreme Power" }, S.spell, S.shadow, S.mageblood, S.crit, S.casterFood, S.oil, S.cortex },
         },
         DRUID = {
-            { key = "balance", name = "Balance", role = "Caster DPS", tab = 1,
+            { key = "balance", name = "Balance", role = "Caster DPS", tab = 1, icon = "Spell_Nature_StarFall",
                 { "flask", "Flask of Supreme Power" }, S.spell, S.nature, S.mageblood, S.crit, S.casterFood, S.oil, S.cortex },
-            { key = "feral", name = "Feral DPS", role = "Melee DPS", tab = 2, tank = false,
+            { key = "feral", name = "Feral DPS", role = "Melee DPS", tab = 2, icon = "Ability_Druid_CatForm", tank = false,
                 { "flask", "Flask of Natural Aggression", "Flask of Natural Precision" }, S.agi, S.str, S.mageblood,
                 { "food", "Flank au Poivre", "Swiftstrike Steak", "Smoked Desert Dumplings", "Bear Bruscitti", "Steaming Stag Steak" },
                 { "weapon", "Dense Weightstone", "Elemental Sharpening Stone" },
                 S.ap, S.scorpok },
-            { key = "bear", name = "Feral Tank", role = "Tank", tab = 2, tank = true,
+            { key = "bear", name = "Feral Tank", role = "Tank", tab = 2, icon = "Ability_Racial_BearForm", tank = true,
                 { "flask", "Flask of the Titans" }, S.agi, S.tankHp, S.str, S.tankFood, S.tankDrink,
                 { "weapon", "Elemental Sharpening Stone", "Dense Sharpening Stone", "Dense Weightstone" },
                 { "buff", "Lung Juice Cocktail" }, S.ap },
-            { key = "resto", name = "Restoration", role = "Healer", tab = 3,
+            { key = "resto", name = "Restoration", role = "Healer", tab = 3, icon = "Spell_Nature_HealingTouch",
                 { "flask", "Flask of Distilled Wisdom", "Flask of Natural Swiftness" }, S.cleric, S.mageblood, S.crit,
                 S.phalanx, S.trollsBlood, S.healerFood, S.healOil, S.cortex },
         },
         PALADIN = {
-            { key = "holy", name = "Holy", role = "Healer", tab = 1,
+            { key = "holy", name = "Holy", role = "Healer", tab = 1, icon = "Spell_Holy_HolyBolt",
                 { "flask", "Flask of Distilled Wisdom", "Flask of Natural Swiftness" }, S.cleric, S.mageblood, S.crit,
                 S.phalanx, S.trollsBlood, S.healerFood, S.healOil, S.cortex },
-            { key = "prot", name = "Protection", role = "Tank", tab = 2,
+            { key = "prot", name = "Protection", role = "Tank", tab = 2, icon = "Spell_Holy_DevotionAura",
                 { "flask", "Flask of the Titans" }, S.agi, S.spell,
                 { "elixir", "Elixir of Holy Power" }, S.shadow, S.mageblood, S.str, S.casterFood, S.tankDrink,
                 { "weapon", "Shadow Oil", "Brilliant Wizard Oil", "Wizard Oil" }, S.roids, S.ap },
-            { key = "ret", name = "Retribution", role = "Melee DPS", tab = 3,
+            { key = "ret", name = "Retribution", role = "Melee DPS", tab = 3, icon = "Spell_Holy_AuraOfLight",
                 { "flask", "Flask of Supreme Power", "Flask of Natural Precision" }, S.agi, S.spell,
                 { "elixir", "Elixir of Holy Power" }, S.shadow, S.mageblood, S.str,
                 { "food", "Lobster Stew", "Baked Salmon", "Smoked Desert Dumplings", "Bear Bruscitti", "Steaming Stag Steak" },
                 { "weapon", "Shadow Oil", "Brilliant Wizard Oil", "Wizard Oil" }, S.roids, S.ap },
         },
         SHAMAN = {
-            { key = "elemental", name = "Elemental", role = "Caster DPS", tab = 1,
+            { key = "elemental", name = "Elemental", role = "Caster DPS", tab = 1, icon = "Spell_Nature_Lightning",
                 { "flask", "Flask of Supreme Power" }, S.spell, S.nature, S.fire, S.mageblood, S.crit, S.casterFood,
                 { "weapon", "Brilliant Wizard Oil", "Wizard Oil", "Major Firestone" }, S.cortex },
-            { key = "enhancement", name = "Enhancement", role = "Melee DPS", tab = 2,
+            { key = "enhancement", name = "Enhancement", role = "Melee DPS", tab = 2, icon = "Spell_Nature_LightningShield",
                 { "flask", "Flask of Supreme Power", "Flask of Natural Precision" },
                 { "elixir", "Elixir of the Grizzly", "Elixir of Ferocity" },
                 { "elixir", "Elixir of Greater Agility", "Elixir of Ferocity" }, S.spell, S.nature, S.fire, S.mageblood,
                 { "food", "Smoked Desert Dumplings", "Bear Bruscitti", "Steaming Stag Steak", "Grilled Squid", "Hot Smoked Bass" },
                 { "weapon", "Brilliant Wizard Oil", "Wizard Oil", "Elemental Sharpening Stone" }, S.roids, S.ap },
-            { key = "resto", name = "Restoration", role = "Healer", tab = 3,
+            { key = "resto", name = "Restoration", role = "Healer", tab = 3, icon = "Spell_Nature_MagicImmunity",
                 { "flask", "Flask of Distilled Wisdom", "Flask of Natural Swiftness" }, S.cleric, S.mageblood, S.crit,
                 S.phalanx, S.trollsBlood, S.healerFood, S.healOil, S.cortex },
         },
@@ -795,6 +803,12 @@ FF.Init("Consumes", function()
             return -- the preview owns the bar while it runs
         end
         local sample = pv.on
+        if not sample and db.barLocked and not FF.ShowsHere(db.barOff) then
+            if bar then
+                bar:Hide()
+            end
+            return
+        end
         if not bar then
             bar = CreateFrame("Frame", "FreshFixesConsumeBar", UIParent)
             bar:SetSize(10, 40)
@@ -1112,10 +1126,25 @@ FF.Init("Consumes", function()
     local watcher, pendingRefresh
     local function refreshAlways()
         pendingRefresh = false
-        if db.barMode == "always" and db.bar and not InCombatLockdown() then
+        if not db.bar or InCombatLockdown() then
+            return
+        end
+        if not FF.ShowsHere(db.barOff) then
+            hideBar()
+        elseif db.barMode == "always" then
             check(true)
         end
     end
+    -- Group or zone changed, or the setting: the bar may (not) belong here now
+    local function whereChanged()
+        if not pendingRefresh then
+            pendingRefresh = true
+            C_Timer.After(1, refreshAlways)
+        end
+    end
+    M.WhereChanged = refreshAlways
+    FF.On("FF_ZONE", whereChanged)
+    FF.On("GROUP_ROSTER_UPDATE", whereChanged)
     local function listen()
         if db.barMode == "always" and db.bar then
             watcher = watcher or CreateFrame("Frame")
@@ -1398,7 +1427,7 @@ FF.Init("Consumes", function()
     end
 
     local function iconText(icon, text)
-        return ("|T%s:14:14:0:0:64:64:5:59:5:59|t %s"):format(tostring(icon or 134400), text)
+        return ("|T%s:16:16:0:0:64:64:5:59:5:59|t %s"):format(tostring(icon or 134400), text)
     end
 
     local function spellName(id)
@@ -1439,18 +1468,17 @@ FF.Init("Consumes", function()
         end)
     end
 
-    -- What a line entry tracks, e.g. "item 13452 · buff 17538"
-    local function tracks(t, id)
-        local kind = TYPES[t].kind
-        if kind == "food" then
-            return ("item %d · any Well Fed"):format(id)
-        elseif kind == "weapon" or kind == "offhand" then
-            return ("item %d · weapon enchant"):format(id)
-        elseif kind == "carry" then
-            return ("item %d · in your bags"):format(id)
+    -- "ItemID: 13452  SpellID: 17538"
+    local function idText(itemID, spellID)
+        local parts = {}
+        if itemID then
+            parts[1] = "ItemID: " .. itemID
+            spellID = BYID[itemID] and BYID[itemID].spell
         end
-        local spell = BYID[id] and BYID[id].spell
-        return spell and ("item %d · buff %d"):format(id, spell) or ("item %d · buff read from the item"):format(id)
+        if type(spellID) == "number" then
+            parts[#parts + 1] = "SpellID: " .. spellID
+        end
+        return table.concat(parts, "  ")
     end
 
     -- The game's own tooltip for an item (or a buff by spell ID)
@@ -1467,9 +1495,50 @@ FF.Init("Consumes", function()
         GameTooltip:Hide()
     end
 
-    -- One line of the list: its type, then each consumable it accepts
-    local function lineBlock(L, spec, i, l)
-        local t = TYPES[l.t]
+    -- A small borderless button: an up or down arrow, or an x
+    local function iconButton(parent, kind, tip, onClick)
+        local b = CreateFrame("Button", nil, parent)
+        b:SetSize(24, 24)
+        local paint
+        if kind == "x" then
+            local x = FF.Text(b, "title")
+            x:SetPoint("CENTER", 0, 1)
+            x:SetText("×")
+            paint = function(c) x:SetTextColor(c[1], c[2], c[3]) end
+        else
+            local tipY = kind == "up" and 2 or -2
+            local arms = {}
+            for k, side in ipairs({ -4, 4 }) do
+                local arm = b:CreateLine(nil, "ARTWORK")
+                arm:SetThickness(1.5)
+                arm:SetStartPoint("CENTER", b, side, -tipY)
+                arm:SetEndPoint("CENTER", b, 0, tipY)
+                arms[k] = arm
+            end
+            paint = function(c)
+                for _, arm in ipairs(arms) do
+                    arm:SetColorTexture(c[1], c[2], c[3], 1)
+                end
+            end
+        end
+        paint(C.muted)
+        b:SetScript("OnEnter", function(self)
+            paint(kind == "x" and C.bad or C.accent)
+            FF.Tip(self, tip)
+        end)
+        b:SetScript("OnLeave", function()
+            paint(C.muted)
+            FF.HideTip()
+        end)
+        b:SetScript("OnClick", onClick)
+        return b
+    end
+
+    -- The list is shown as cards, two side by side: each has its line's type,
+    -- then every consumable it accepts
+    local CARD_HEAD, CARD_ROW, CARD_FOOT = 30, 40, 28
+
+    local function lineEntries(l)
         local entries = {}
         for _, id in ipairs(l.items or {}) do
             entries[#entries + 1] = { item = id }
@@ -1477,153 +1546,266 @@ FF.Init("Consumes", function()
         for _, b in ipairs(l.buffs or {}) do
             entries[#entries + 1] = { buff = b }
         end
-        local rows = math.max(1, #entries)
-        L:Custom(26 + rows * 20 + 8, function(f)
-            local box = CreateFrame("Frame", nil, f)
-            box:SetPoint("TOPLEFT", 12, -2)
-            box:SetPoint("BOTTOMRIGHT", -12, 4)
-            FF.Skin(box, "row")
-            local head = FF.Text(box, "small")
-            head:SetPoint("TOPLEFT", 8, -8)
-            head:SetText(("%d.  %s"):format(i, t.title:upper()))
-            head:SetTextColor(C.accent[1], C.accent[2], C.accent[3])
-            local x = FF.UI.CloseButton(box, function()
-                table.remove(editList(spec), i)
+        return entries
+    end
+
+    local function cardHeight(l)
+        return CARD_HEAD + 3 + math.max(1, #lineEntries(l)) * CARD_ROW + CARD_FOOT
+    end
+
+    -- Where the previous (-1) or next (1) shown line sits in the list
+    local function neighbour(list, i, by)
+        local j = i + by
+        while list[j] and not TYPES[list[j].t] do
+            j = j + by
+        end
+        return list[j] and j
+    end
+
+    local function lineCard(box, spec, lines, i)
+        local l = lines[i]
+        local t = TYPES[l.t]
+        local entries = lineEntries(l)
+        FF.Skin(box, "row")
+
+        local head = FF.Text(box, "small")
+        head:SetPoint("TOPLEFT", 10, -9)
+        head:SetPoint("RIGHT", box, "RIGHT", -82, 0)
+        head:SetJustifyH("LEFT")
+        head:SetWordWrap(false)
+        head:SetText(("%d. %s"):format(i, t.title:upper()))
+        head:SetTextColor(C.accent[1], C.accent[2], C.accent[3])
+        local rule = box:CreateTexture(nil, "BORDER")
+        rule:SetPoint("TOPLEFT", 1, -CARD_HEAD)
+        rule:SetPoint("TOPRIGHT", -1, -CARD_HEAD)
+        rule:SetHeight(1)
+        rule:SetColorTexture(C.border[1], C.border[2], C.border[3], 1)
+
+        local rmLine = iconButton(box, "x", "Remove this line", function()
+            table.remove(editList(spec), i)
+            listChanged()
+        end)
+        rmLine:SetPoint("TOPRIGHT", -4, -3)
+        -- move the line up or down the list
+        local function move(by)
+            local list = editList(spec)
+            local j = neighbour(list, i, by)
+            if j then
+                list[i], list[j] = list[j], list[i]
+                listChanged()
+            end
+        end
+        local down = iconButton(box, "down", "Move this line down", function() move(1) end)
+        down:SetPoint("RIGHT", rmLine, "LEFT")
+        down:SetShown(neighbour(lines, i, 1) ~= nil)
+        local up = iconButton(box, "up", "Move this line up", function() move(-1) end)
+        up:SetPoint("RIGHT", down, "LEFT")
+        up:SetShown(neighbour(lines, i, -1) ~= nil)
+
+        if #entries == 0 then
+            local none = FF.Text(box)
+            none:SetPoint("TOPLEFT", 10, -CARD_HEAD - 15)
+            none:SetPoint("RIGHT", box, "RIGHT", -10, 0)
+            none:SetJustifyH("LEFT")
+            none:SetWordWrap(false)
+            none:SetText(muted(t.any or "Nothing picked - add an alternative"))
+        end
+        for j, e in ipairs(entries) do
+            local row = CreateFrame("Frame", nil, box)
+            row:SetPoint("TOPLEFT", 10, -CARD_HEAD - 3 - (j - 1) * CARD_ROW)
+            row:SetPoint("RIGHT", box, "RIGHT", -4, 0)
+            row:SetHeight(CARD_ROW)
+            -- the whole row lights up under the mouse and shows its arrows,
+            -- so it's clear what they move
+            local glow = row:CreateTexture(nil, "BACKGROUND")
+            glow:SetPoint("TOPLEFT", -9, 0)
+            glow:SetPoint("BOTTOMRIGHT", 3, 0)
+            glow:SetColorTexture(C.accent[1], C.accent[2], C.accent[3], 0.15)
+            glow:Hide()
+            local arrows = {}
+            local text, ids = FF.Text(row), FF.Text(row, "small")
+            local idLine = idText(e.item, e.buff)
+            local function light(on)
+                glow:SetShown(on)
+                -- the IDs pop out under the name
+                local up = on and idLine ~= ""
+                text:ClearAllPoints()
+                text:SetPoint(up and "BOTTOMLEFT" or "LEFT", row, "LEFT", 40, 0)
+                text:SetWidth(math.max(40, box:GetWidth() - 130))
+                ids:SetShown(up)
+                for _, b in ipairs(arrows) do
+                    b:SetAlpha(on and 1 or 0)
+                end
+            end
+            local function lit(f)
+                f:HookScript("OnEnter", function() light(true) end)
+                f:HookScript("OnLeave", function() light(false) end)
+            end
+            row:EnableMouse(true)
+            lit(row)
+            local icon, name
+            if e.item then
+                icon, name = C_Item.GetItemIconByID(e.item), itemName(e.item)
+            elseif type(e.buff) == "number" then
+                icon = C_Spell and C_Spell.GetSpellTexture and C_Spell.GetSpellTexture(e.buff)
+                icon, name = icon or 136243, spellName(e.buff) or ("Buff " .. e.buff)
+            else
+                icon, name = 136243, ('Buff named "%s"'):format(tostring(e.buff))
+            end
+            local tex = row:CreateTexture(nil, "ARTWORK")
+            tex:SetSize(30, 30)
+            tex:SetPoint("LEFT")
+            local edge = row:CreateTexture(nil, "BORDER") -- 1px black border
+            edge:SetPoint("TOPLEFT", tex, -1, 1)
+            edge:SetPoint("BOTTOMRIGHT", tex, 1, -1)
+            edge:SetColorTexture(0, 0, 0, 1)
+            tex:SetTexture(icon or 134400)
+            tex:SetTexCoord(0.08, 0.92, 0.08, 0.92)
+            ids:SetPoint("TOPLEFT", row, "LEFT", 40, -1)
+            ids:SetJustifyH("LEFT")
+            ids:SetWordWrap(false)
+            ids:SetText(muted(idLine))
+            text:SetJustifyH("LEFT")
+            text:SetWordWrap(false)
+            text:SetText(name)
+            if e.item or type(e.buff) == "number" then
+                local hit = CreateFrame("Frame", nil, row)
+                -- only over the icon and the text, not the empty space after it
+                local textW = text:GetStringWidth() or 0
+                hit:SetPoint("LEFT")
+                hit:SetSize(math.min(40 + math.ceil(textW), box:GetWidth() - 90), 32)
+                hit:EnableMouse(true)
+                hit.itemID, hit.spellID = e.item, e.buff
+                hit:SetScript("OnEnter", gameTipEnter)
+                hit:SetScript("OnLeave", gameTipLeave)
+                lit(hit)
+            end
+            local rm = iconButton(row, "x", "Remove from this line", function()
+                local line = editList(spec)[i]
+                if e.item then
+                    drop(line.items, e.item)
+                else
+                    drop(line.buffs, e.buff)
+                end
+                -- a line that needs an item is gone with its last one
+                if not t.any and #(line.items or {}) == 0 and #(line.buffs or {}) == 0 then
+                    table.remove(editList(spec), i)
+                end
                 listChanged()
             end)
-            x:SetPoint("TOPRIGHT", -2, -2)
-            x:SetScript("OnEnter", function(self)
-                self.text:SetTextColor(C.bad[1], C.bad[2], C.bad[3])
-                FF.Tip(self, "Remove this line")
-            end)
-            x:SetScript("OnLeave", function(self)
-                self.text:SetTextColor(C.muted[1], C.muted[2], C.muted[3])
-                FF.HideTip()
-            end)
-            local add = FF.UI.Button(box, "+ Alternative", 100, 18, function(self)
-                pickItem(self, l.t, l.items or {}, false, function(id)
-                    local line = editList(spec)[i]
-                    line.items = line.items or {}
-                    line.items[#line.items + 1] = id
-                    listChanged()
-                end)
-            end, "Add another " .. t.title:lower() .. " this line accepts (any one counts)")
-            add:SetPoint("TOPRIGHT", x, "TOPLEFT", -4, -1)
-            -- move the line up or down the list
-            local function move(by)
-                local list = editList(spec)
-                local j = i + by
-                if list[j] then
-                    list[i], list[j] = list[j], list[i]
-                    listChanged()
-                end
-            end
-            local down = FF.UI.Button(box, "Down", 44, 18, function() move(1) end, "Move this line down")
-            down:SetPoint("TOPRIGHT", add, "TOPLEFT", -4, 0)
-            local up = FF.UI.Button(box, "Up", 34, 18, function() move(-1) end, "Move this line up")
-            up:SetPoint("TOPRIGHT", down, "TOPLEFT", -4, 0)
-            if #entries == 0 then
-                local none = FF.Text(box)
-                none:SetPoint("TOPLEFT", 12, -28)
-                none:SetText(muted(t.any or "Nothing picked - add an alternative"))
-            end
-            for j, e in ipairs(entries) do
-                local y = -26 - (j - 1) * 20
-                local text = FF.Text(box)
-                text:SetPoint("TOPLEFT", 12, y - 2)
-                text:SetPoint("RIGHT", box, "RIGHT", -84, 0)
-                text:SetJustifyH("LEFT")
-                text:SetWordWrap(false)
-                if e.item then
-                    text:SetText(iconText(C_Item.GetItemIconByID(e.item), itemName(e.item)) .. "   " .. muted(tracks(l.t, e.item)))
-                elseif type(e.buff) == "number" then
-                    local icon = C_Spell and C_Spell.GetSpellTexture and C_Spell.GetSpellTexture(e.buff)
-                    text:SetText(iconText(icon or 136243, spellName(e.buff) or ("Buff " .. e.buff)) .. "   " .. muted(("buff %d"):format(e.buff)))
-                else
-                    text:SetText(iconText(136243, ('Buff named "%s"'):format(tostring(e.buff))) .. "   " .. muted("buff name"))
-                end
-                if e.item or type(e.buff) == "number" then
-                    local hit = CreateFrame("Frame", nil, box)
-                    hit:SetAllPoints(text)
-                    hit:EnableMouse(true)
-                    hit.itemID, hit.spellID = e.item, e.buff
-                    hit:SetScript("OnEnter", gameTipEnter)
-                    hit:SetScript("OnLeave", gameTipLeave)
-                end
-                local rm = FF.UI.CloseButton(box, function()
-                    local line = editList(spec)[i]
-                    if e.item then
-                        drop(line.items, e.item)
-                    else
-                        drop(line.buffs, e.buff)
-                    end
-                    -- a line that needs an item is gone with its last one
-                    if not t.any and #(line.items or {}) == 0 and #(line.buffs or {}) == 0 then
-                        table.remove(editList(spec), i)
-                    end
-                    listChanged()
-                end)
-                rm:SetSize(18, 18)
-                rm:SetPoint("TOPRIGHT", -3, y + 1)
-                -- move this consumable up or down inside the line (the bar
-                -- offers the first one you carry); items and buffs each keep
-                -- their own order
-                local group = e.item and "items" or "buffs"
-                local value = e.item or e.buff
-                local function shift(by)
-                    local line = editList(spec)[i]
-                    local arr = line[group] or {}
-                    for k, v in ipairs(arr) do
-                        if v == value then
-                            if arr[k + by] ~= nil then
-                                arr[k], arr[k + by] = arr[k + by], arr[k]
-                                listChanged()
-                            end
-                            return
+            rm:SetPoint("RIGHT")
+            -- move this consumable up or down inside the line (the bar
+            -- offers the first one you carry); items and buffs each keep
+            -- their own order
+            local group = e.item and "items" or "buffs"
+            local value = e.item or e.buff
+            local function shift(by)
+                local line = editList(spec)[i]
+                local arr = line[group] or {}
+                for k, v in ipairs(arr) do
+                    if v == value then
+                        if arr[k + by] ~= nil then
+                            arr[k], arr[k + by] = arr[k + by], arr[k]
+                            listChanged()
                         end
+                        return
                     end
                 end
-                local own = l[group] or {}
-                local pos
-                for k, v in ipairs(own) do
-                    if v == value then pos = k break end
-                end
-                local dn = FF.UI.Button(box, "Dn", 26, 16, function() shift(1) end, "Move down in this line")
-                dn:SetPoint("TOPRIGHT", rm, "TOPLEFT", -4, -1)
-                local upb = FF.UI.Button(box, "Up", 26, 16, function() shift(-1) end, "Move up in this line")
-                upb:SetPoint("TOPRIGHT", dn, "TOPLEFT", -2, 0)
-                if not (pos and own[pos + 1] ~= nil) then dn:Hide() end
-                if not (pos and pos > 1) then upb:Hide() end
             end
+            local own = l[group] or {}
+            local pos
+            for k, v in ipairs(own) do
+                if v == value then pos = k break end
+            end
+            local dn = iconButton(row, "down", "Move down in this line", function() shift(1) end)
+            dn:SetPoint("RIGHT", rm, "LEFT")
+            dn:SetShown(pos ~= nil and own[pos + 1] ~= nil)
+            local upb = iconButton(row, "up", "Move up in this line", function() shift(-1) end)
+            upb:SetPoint("RIGHT", dn, "LEFT")
+            upb:SetShown(pos ~= nil and pos > 1)
+            arrows[1], arrows[2] = dn, upb
+            light(false)
+            lit(rm)
+            lit(dn)
+            lit(upb)
+        end
+
+        local add = CreateFrame("Button", nil, box)
+        local label = FF.Text(add)
+        label:SetPoint("LEFT", 10, 0)
+        label:SetText("+ Alternative")
+        label:SetTextColor(C.muted[1], C.muted[2], C.muted[3])
+        add:SetSize(math.ceil(label:GetStringWidth()) + 20, CARD_FOOT)
+        add:SetPoint("BOTTOMLEFT")
+        add:SetScript("OnEnter", function(self)
+            label:SetTextColor(C.accent[1], C.accent[2], C.accent[3])
+            FF.Tip(self, "Add another " .. t.title:lower() .. " this line accepts (any one counts)")
+        end)
+        add:SetScript("OnLeave", function()
+            label:SetTextColor(C.muted[1], C.muted[2], C.muted[3])
+            FF.HideTip()
+        end)
+        add:SetScript("OnClick", function(self)
+            pickItem(self, l.t, l.items or {}, false, function(id)
+                local line = editList(spec)[i]
+                line.items = line.items or {}
+                line.items[#line.items + 1] = id
+                listChanged()
+            end)
         end)
     end
 
+    local function lineCards(L, spec, lines)
+        local shown = {}
+        for i, l in ipairs(lines) do
+            if TYPES[l.t] then
+                shown[#shown + 1] = i
+            end
+        end
+        for k = 1, #shown, 2 do
+            local a, b = shown[k], shown[k + 1]
+            local h = math.max(cardHeight(lines[a]), b and cardHeight(lines[b]) or 0)
+            L:Custom(h + 8, function(f, width)
+                local w = math.floor((width - 24 - 8) / 2)
+                for c, i in ipairs({ a, b }) do
+                    local box = CreateFrame("Frame", nil, f)
+                    box:SetSize(w, h)
+                    box:SetPoint("TOPLEFT", 12 + (c - 1) * (w + 8), 0)
+                    lineCard(box, spec, lines, i)
+                end
+            end)
+        end
+    end
+
     local function specOptions()
-        local opts = { { "auto", "Read from my talents" } }
+        local function withIcon(icon, text)
+            return ("|TInterface\\Icons\\%s:16:16:0:0:64:64:5:59:5:59|t  %s"):format(icon, text)
+        end
+        local opts = { { "auto", withIcon("INV_Misc_Book_09", "Read from my talents") } }
         for _, p in ipairs(SPECS[myClass] or {}) do
-            opts[#opts + 1] = { p.key, p.name .. " - " .. p.role .. (userList(p) and "  (edited)" or "") }
+            opts[#opts + 1] = { p.key, withIcon(p.icon, p.name .. (p.role and " - " .. p.role or "") .. (userList(p) and "  (edited)" or "")) }
         end
         return opts
     end
 
-    FF.Settings("Consumes", function(L)
+    local optionsTab
+
+    FF.Settings("Consumes", function(L, tab)
         local spec = currentSpec()
-        L:Custom(42, function(f)
+        if tab == 2 then
+            optionsTab(L, spec)
+            return
+        end
+        L:Custom(48, function(f)
             local b = FF.UI.Button(f, "Raid check", 150, 30, function() M.RaidCheck() end,
-                "Ask everyone to report and list who is missing what")
+                "Asks every Fresh Fixes user in your group to report and opens a window of who is missing what.")
             b:SetPoint("TOPLEFT", 12, -6)
             FF.SetBorder(b, C.accent)
             b:HookScript("OnLeave", function(self)
                 FF.SetBorder(self, C.accent)
             end)
-            local d = FF.Text(f, "small")
-            d:SetPoint("LEFT", b, "RIGHT", 12, 0)
-            d:SetPoint("RIGHT", -12, 0)
-            d:SetJustifyH("LEFT")
-            d:SetText(muted("Asks every Fresh Fixes user in your group to report and opens a window of who is missing what."))
         end)
         L:Header("Your consumables")
-        L:Desc("Pick the spec you play: its suggested list (the template) appears below. Edit it freely - remove lines, add lines, or change which consumables a line accepts. Edits are saved as your own list for this class and spec; the template stays as it is.")
         if SPECS[myClass] then
             if not db.charSpecs[charKey] then
                 db.charSpecs[charKey] = "auto"
@@ -1640,16 +1822,9 @@ FF.Init("Consumes", function()
                 end })
         end
         local mine = userList(spec)
-        L:Desc(mine
-            and ("Showing |cffffffffyour own %s list|r (edited from the template). Reset it to go back to the suggested one."):format(spec.name)
-            or ("Showing the |cffffffff%s template|r. Change anything to make it your own list."):format(spec.name))
-        L:Desc("Each line is one thing to have; any one consumable in a line counts. The click bar offers the first one in the line you carry.")
+        L:Custom(6, function() end) -- a little room above the cards
         local lines = mine or templateLines(spec)
-        for i, l in ipairs(lines) do
-            if TYPES[l.t] then
-                lineBlock(L, spec, i, l)
-            end
-        end
+        lineCards(L, spec, lines)
         if #lines == 0 then
             L:Desc("The list is empty - add a line.")
         end
@@ -1662,11 +1837,68 @@ FF.Init("Consumes", function()
                 end
             end, "Throw away your edits for this spec and use the suggested list again" },
         })
+    end, { "Consumables", "Options" })
+
+    function optionsTab(L, spec)
+        L:Roomy()
+        local onBar = function() return db.bar end
+        local redraw = function() M.RedrawBar() end
+        local relisten = function() M.Listen() end
+        local function px(v) return v .. " px" end
+        local W = 176 -- slider plus its number = as wide as a dropdown
+
+        L:Header("Visibility")
+        L:Where("Where to show the bar", db.barOff, { width = 220, dep = onBar, onChange = function() M.WhereChanged() end,
+            tip = "Tick where the bar may show. Your group and the place both have to be ticked: with only Party and Dungeons ticked, it shows when you are in a party inside a dungeon." })
+
+        L:Header("What a check reports")
+        L:HeaderButton("Check now", function() FF.Run("cons") end,
+            "A check runs when someone clicks Raid check (or Check now): every line of your list, plus a healthstone when a warlock is in the group, missing raid buffs someone in the group can cast (Intellect, Stamina, Mark of the Wild, Battle Shout) and durability.")
+        L:Slider("Buff counts as expiring under", db, "minMinutes", 0, 30, 1, { width = W, fmt = function(v) return v .. " min" end,
+            tip = "A buff with less time left than this is reported as about to run out, so you can refresh it in time." })
+        L:Slider("Low durability below", db, "minDurability", 5, 90, 5, { width = W, fmt = function(v) return v .. "%" end,
+            tip = "Your gear is reported as needing repair when its durability is below this." })
+
+        L:Header("Alerts")
+        L:Toggle("Raid warning text", db, "raidWarning", {
+            tip = "Shows what you are missing as big text on your screen when a check finds something." })
+        L:Toggle("Sound", db, "sound", { tip = "Plays a sound when a check finds something missing." })
+        L:Select("Sound to play", db, "soundKit", FF.SoundChoices, { width = 220, dep = function() return db.sound end,
+            tip = "Which sound to play. Picking one plays it.",
+            onChange = function() FF.PlaySound(db.soundKit) end })
+
+        L:Header("Click-to-use bar")
+        L:HeaderButton("Unlock / lock bar", function() M.ToggleBarLock() end,
+            "Shows the bar so you can drag it where you want it. Its buttons can't be used while unlocked.", { dep = onBar })
+        L:Toggle("Show the consumables bar", db, "bar", { onChange = relisten,
+            tip = "A bar with a button for each consumable on your list that you carry. Click one to use it." })
+        L:Select("Show the bar", db, "barMode", { { "check", "After a check" }, { "always", "Always (out of combat)" } },
+            { width = 220, dep = onBar, onChange = relisten,
+            tip = "After a check: the bar pops up when a check runs, then hides again. Always: it stays up whenever you are out of combat." })
+        L:Slider("Hide after", db, "barSeconds", 5, 120, 5, { width = W, dep = function() return db.bar and db.barMode == "check" end,
+            tip = "How long the bar stays up after a check. Only used when the bar shows after a check.",
+            fmt = function(v) return v .. " s" end })
+        L:Select("Buffs already up", db, "barActive", { { "hide", "Hide their button" }, { "grey", "Grey out with a tick" } },
+            { width = 220, dep = onBar, onChange = redraw,
+            tip = "What happens to the button of a buff you already have. It comes back when the buff is about to run out (see 'counts as expiring')." })
+
+        L:Header("Bar appearance")
+        L:Slider("Icon size", db, "barSize", 20, 64, 2, { width = W, dep = onBar, onChange = redraw, fmt = px,
+            tip = "How big each button on the bar is." })
+        L:Slider("Icon spacing", db, "barSpacing", 0, 12, 1, { width = W, dep = onBar, onChange = redraw, fmt = px,
+            tip = "The gap between the buttons." })
+        L:Slider("Icon border", db, "barBorder", 0, 3, 1, { width = W, dep = onBar, onChange = redraw, fmt = px,
+            tip = "How thick the edge around each button is. 0 = no border." })
+        L:Toggle("Show type above each icon", db, "barLabel", { dep = onBar, onChange = redraw,
+            tip = "Writes Flask, Elixir, Food and so on above each button." })
+        L:Toggle("Show tooltips on the bar", db, "barTips", { dep = onBar,
+            tip = "Hovering a bar button shows the item and how many you carry" })
 
         L:Header("Add by ID (advanced)")
-        L:Desc("Only for a consumable the dropdowns above don't offer. Find IDs on wowhead.com/forever, or use 'List my buffs + IDs' to print the buffs you have on now.")
+        L:HeaderButton("List my buffs + IDs", function() FF.Run("cons buffs") end, "Prints every buff you have now with its spell ID")
         local add = { id = "", kind = "item", line = "new:elixir" }
-        L:Input("Item or spell ID", add, "id", { width = 100 })
+        L:Input("Item or spell ID", add, "id", { width = 220,
+            tip = "Only for a consumable the dropdowns in Consumables don't offer. Find IDs on wowhead.com/forever, or use 'List my buffs + IDs' to print the buffs you have on now." })
         L:Select("It is", add, "kind", { { "item", "An item" }, { "buff", "A buff (spell ID)" } }, { width = 220,
             tip = "Item: you use or carry it (it also shows on the click bar). Buff: the line counts as done while you have this buff" })
         L:Select("Add to", add, "line", function()
@@ -1680,7 +1912,7 @@ FF.Init("Consumes", function()
                 opts[#opts + 1] = { "new:" .. t, "New line: " .. TYPES[t].title }
             end
             return opts
-        end, { width = 220 })
+        end, { width = 220, tip = "The line of your list it joins, or the kind of new line to make for it." })
         L:Buttons({
             { "Add", function()
                 local id = tonumber(add.id)
@@ -1706,41 +1938,9 @@ FF.Init("Consumes", function()
                     end
                 end
                 listChanged()
-            end },
-            { "List my buffs + IDs", function() FF.Run("cons buffs") end, "Prints every buff you have now with its spell ID" },
+            end, "Adds it to your list" },
         })
-
-        L:Header("What a check reports")
-        L:Desc("A check runs when someone clicks Raid check (or Check now): every line of your list, plus a healthstone when a warlock is in the group, missing raid buffs someone in the group can cast (Intellect, Stamina, Mark of the Wild, Battle Shout) and durability.")
-        L:Slider("Buff counts as expiring under", db, "minMinutes", 0, 30, 1, { fmt = function(v) return v .. " min" end })
-        L:Slider("Low durability below", db, "minDurability", 5, 90, 5, { fmt = function(v) return v .. "%" end })
-        L:Buttons({ { "Check now", function() FF.Run("cons") end } })
-
-        L:Header("Alerts")
-        L:Toggle("Raid warning text", db, "raidWarning")
-        L:Toggle("Sound", db, "sound")
-        L:Select("Sound to play", db, "soundKit", FF.SoundChoices, { dep = function() return db.sound end,
-            onChange = function() FF.PlaySound(db.soundKit) end })
-
-        L:Header("Click-to-use bar")
-        L:Toggle("Show the consumables bar", db, "bar", { tip = "Buttons for the consumables you carry", onChange = function() M.Listen() end })
-        local onBar = function() return db.bar end
-        L:Buttons({ { "Unlock / lock bar", function() M.ToggleBarLock() end,
-            "Shows the bar so you can drag it where you want it. Its buttons can't be used while unlocked." } }, { dep = onBar })
-        L:Select("Show the bar", db, "barMode", { { "check", "After a check" }, { "always", "Always (out of combat)" } },
-            { dep = onBar, onChange = function() M.Listen() end })
-        L:Slider("Hide after", db, "barSeconds", 5, 120, 5, { dep = function() return db.bar and db.barMode == "check" end,
-            indent = 12, fmt = function(v) return v .. " s" end })
-        local redraw = function() M.RedrawBar() end
-        L:Select("Buffs already up", db, "barActive", { { "hide", "Hide their button" }, { "grey", "Grey out with a tick" } },
-            { dep = onBar, onChange = redraw, tip = "They come back when the buff is about to run out (see 'counts as expiring')" })
-        L:Slider("Icon size", db, "barSize", 20, 64, 2, { dep = onBar, onChange = redraw })
-        L:Slider("Icon spacing", db, "barSpacing", 0, 12, 1, { dep = onBar, onChange = redraw, fmt = function(v) return v .. " px" end })
-        L:Slider("Icon border", db, "barBorder", 0, 3, 1, { dep = onBar, onChange = redraw, fmt = function(v) return v .. " px" end })
-        L:Toggle("Show type above each icon", db, "barLabel", { dep = onBar, onChange = redraw })
-        L:Toggle("Show tooltips on the bar", db, "barTips", { dep = onBar,
-            tip = "Hovering a bar button shows the item and how many you carry" })
-    end)
+    end
 
     FF.Command("cons", function(rest)
         if rest:lower() == "buffs" then
