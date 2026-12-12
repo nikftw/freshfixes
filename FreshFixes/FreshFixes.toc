@@ -46,3 +46,6 @@ Modules\NpcMarks.lua
 Modules\Blessings.lua
 Modules\TimeToKill.lua
 Modules\Auras.lua
+Modules\ItemSwaps.lua
+Modules\ItemSwapsRules.lua
+Modules\ItemSwapsPage.lua
