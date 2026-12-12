@@ -46,6 +46,17 @@ FF.Init("Cooldowns", function()
         btnNames = true, btnClick = true,
         btnMode = "grouped", -- "grouped": one button per spell; "individual": one per player and spell
     })
+    -- where it shows (FF.ShowsHere). New: a raid group in a raid instance.
+    -- Anyone who changed the old switches keeps what they picked: never solo,
+    -- "Only in raids", "Also work in the open world", "Never in battlegrounds"
+    if not db.where then
+        if rawget(db, "raidOnly") ~= nil or rawget(db, "openWorld") ~= nil or rawget(db, "hideBG") ~= nil then
+            db.where = { solo = true, party = db.raidOnly or nil, world = db.openWorld == false or nil,
+                pvp = db.hideBG or nil }
+        else
+            db.where = { solo = true, party = true, world = true, dungeon = true, pvp = true }
+        end
+    end
     db.off = db.off or {} -- [spell] = true: not shown
     -- [spell] = true: has a button (its own list, separate from the bars' db.off)
     db.btnSpells = db.btnSpells or {
@@ -457,10 +468,7 @@ FF.Init("Cooldowns", function()
     -- Either display on, and in a raid group, dungeon or raid instance (or
     -- anywhere with open world on)
     local function active()
-        if db.hideBG and FF.InBattleground() then
-            return false
-        end
-        return (db.show or db.btnShow) and (db.openWorld or IsInRaid() or FF.InGroupContent()) and true or false
+        return (db.show or db.btnShow) and FF.ShowsHere(db.where) and true or false
     end
 
     -- Cooldowns every level-60 member of a class has (no talents, races or
@@ -1012,7 +1020,7 @@ FF.Init("Cooldowns", function()
         if testMembers then
             return db.show
         end
-        return db.show and active() and (IsInRaid() or (IsInGroup() and not db.raidOnly)) and next(members) ~= nil
+        return db.show and active() and IsInGroup() and next(members) ~= nil
     end
 
     local ticking -- something is on cooldown: redraw on the timer
@@ -1115,7 +1123,7 @@ FF.Init("Cooldowns", function()
         if testMembers then
             return db.btnShow
         end
-        return db.btnShow and active() and (IsInRaid() or (IsInGroup() and not db.raidOnly)) and next(members) ~= nil
+        return db.btnShow and active() and IsInGroup() and next(members) ~= nil
     end
 
     local function shownName(m)
@@ -1808,6 +1816,10 @@ FF.Init("Cooldowns", function()
             return ("%s%s%s)"):format(spell, TOTEM_STATE[spell] and " (lasts " or "  (", FF.Clock(tracked[spell]))
         end
         local TEST_TIP = ("Fills the bars and buttons with made-up cooldowns for %d seconds so you can place them. Nothing is sent. Press again to clear."):format(TEST_SECONDS)
+        L:Header("Visibility")
+        L:Where("Where to show", db.where, { width = 220, dep = function() return db.show or db.btnShow end, onChange = M.Wake,
+            tip = "Tick where the window and buttons may show. Your group and the place both have to be ticked: with only Raid group and Raid instances ticked, they show in a raid group inside a raid." })
+
         L:Header("Window")
         L:Toggle("Show the raid cooldown window", db, "show", { onChange = M.Wake, tip = "The list of bars" })
         L:Buttons({ { "Unlock / lock window", function()
@@ -1816,11 +1828,6 @@ FF.Init("Cooldowns", function()
         end }, { "Test", M.Test, TEST_TIP } }, { dep = function() return db.show end })
         local on = function() return db.show end
         local anyOn = function() return db.show or db.btnShow end
-        L:Toggle("Only in raids (not parties)", db, "raidOnly", { dep = anyOn, onChange = M.Refresh })
-        L:Toggle("Also work in the open world", db, "openWorld", { dep = anyOn, tip = "Off: only in a raid group or inside a dungeon or raid",
-            onChange = M.Wake })
-        L:Toggle("Never show in battlegrounds", db, "hideBG", { dep = anyOn, onChange = M.Wake,
-            tip = "Hides the window and the buttons while you are in a battleground" })
         L:Toggle("Only list spells that are on cooldown", db, "onlyOnCooldown", { dep = on, onChange = M.Refresh })
         L:Toggle("Show spell names", db, "showSpellName", { dep = on, onChange = M.Refresh, tip = "The spell icon is always shown" })
         L:Slider("Column width", db, "width", 100, 300, 10, { dep = on, onChange = M.Refresh })
