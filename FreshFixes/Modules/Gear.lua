@@ -1,7 +1,7 @@
 local _, FF = ...
 local M = FF.Module("Gear")
 
--- Gear check: one button on the General page (and /ff gear) inspects
+-- Gear check: one button on the Profiles page (and /ff gear) inspects
 -- everyone in your raid or party and lists missing enchants and empty
 -- slots. It uses the game's own inspect (NotifyInspect -> INSPECT_READY ->
 -- GetInventoryItemLink), one player at a time, so nobody needs Fresh Fixes.

@@ -47,6 +47,9 @@ end
 
 function FF.SavePosition(f, id)
     local p, _, rp, x, y = f:GetPoint()
+    if f.ffSavePos then -- keeps its own position
+        return f:ffSavePos(p, rp, x, y)
+    end
     FF.core.pos = FF.core.pos or {}
     FF.core.pos[id] = { p, rp, x, y }
 end
@@ -328,8 +331,9 @@ local function setTitleShown(self, on)
 end
 
 -- Flat list window used by Cooldowns, Summons, Gear, Consumes, Resurrections.
-function FF.ListWindow(id, title, width, maxRows)
-    local f = FF.UI.Window(id, title, width, 60, { keepOpen = true })
+-- hud: stays on screen during play, so it follows the UI scale (pop-ups don't)
+function FF.ListWindow(id, title, width, maxRows, hud)
+    local f = FF.UI.Window(id, title, width, 60, { keepOpen = true, hud = hud })
     f.maxRows, f.rows = maxRows or 30, {}
     f.rowH = 18
     f.SetRows = setRows

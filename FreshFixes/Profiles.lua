@@ -319,5 +319,14 @@ FF.Init("Profiles", function()
                 m.Section(L)
             end
         end
+
+        L:Header("Factory Reset")
+        L:Buttons({
+            { "Full Reset", function()
+                if FF.AskFullReset then
+                    FF.AskFullReset()
+                end
+            end, "Moves every Fresh Fixes window and display back to its default spot. Asks first, then reloads the UI." },
+        })
     end)
 end)

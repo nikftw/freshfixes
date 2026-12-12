@@ -555,7 +555,7 @@ FF.Init("Waypoints", function()
 
     FF.Settings("Waypoints", function(L)
         L:Desc("Built-in waypoint: follows RestedXP's guide arrow and pins the current step in the world, with an arrow at the screen edge when it's off screen. /ff way [zone] <x> <y> places one by hand (TomTom-style).")
-        local status = L:Custom(22, function(f)
+        local status = L:Custom(26, function(f)
             f.text = FF.Text(f, "small")
             f.text:SetPoint("TOPLEFT", 12, -2)
             f.text:SetJustifyH("LEFT")

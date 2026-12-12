@@ -1111,7 +1111,7 @@ FF.Init("Auras", function()
 
         local function ensure()
             if not win then
-                win = FF.ListWindow("AuraList", "Who has it", 220, 30)
+                win = FF.ListWindow("AuraList", "Who has it", 220, 30, true)
                 win.rightWidth = 54
                 if not (FF.core.pos and FF.core.pos.AuraList) then
                     win:ClearAllPoints()
@@ -2018,10 +2018,10 @@ FF.Init("Auras", function()
         local search = { v = "", focus = false, timer = nil }
 
         local function searchBox(L)
-            local top = L.y - 32 -- the header row just taken
+            local top = L.y - FF.UI.HEADER_H -- the header row just taken
             local box = FF.UI.Input(L.parent, 180, 20, function() return search.v end, nil)
             -- right end of the header row, inside the card (which spans 6 .. width - 6)
-            box:SetPoint("TOPLEFT", L.parent, "TOPLEFT", L.width - 14 - 180, -top - 8)
+            box:SetPoint("TOPLEFT", L.parent, "TOPLEFT", L.width - 14 - box:GetWidth(), -top - 8)
             local e = box.edit
             local hint = FF.Text(box, "small")
             hint:SetPoint("LEFT", 6, 0)
@@ -2313,10 +2313,6 @@ FF.Init("Auras", function()
 
         FF.Settings("Auras", function(L)
             L:Header("Aura Tracking")
-            L:Desc("Alerts for any buff or debuff on you, the group, a boss or your target. Share the set with the raid"
-                .. " between pulls: addon messages and raid warnings are blocked during boss fights, so each player's"
-                .. " client then alerts on its own. In combat the game hides most aura data; each trigger says below"
-                .. " what still works then.")
             L:Buttons({
                 { "New trigger", function()
                     local t = P.Add({ name = "New trigger", match = "boss", kind = "debuff", unit = "me",

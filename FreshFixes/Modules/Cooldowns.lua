@@ -35,7 +35,7 @@ local M = FF.Module("Cooldowns")
 FF.Init("Cooldowns", function()
     local readable = FF.readable
     local db = FF.DB("cooldowns", {
-        show = true, raidOnly = false, openWorld = true, onlyOnCooldown = false,
+        show = true, raidOnly = false, openWorld = true, hideBG = false, onlyOnCooldown = false,
         width = 200, perColumn = 12, columns = 3, locked = true, showSpellName = false, showTitle = false,
         sortBy = "spellReady", readyFirst = false, reverse = false,
         clickCall = true, barFills = false, showLastOn = true, barRight = true, nicknames = true,
@@ -46,6 +46,17 @@ FF.Init("Cooldowns", function()
         btnNames = true, btnClick = true,
         btnMode = "grouped", -- "grouped": one button per spell; "individual": one per player and spell
     })
+    -- where it shows (FF.ShowsHere). New: a raid group in a raid instance.
+    -- Anyone who changed the old switches keeps what they picked: never solo,
+    -- "Only in raids", "Also work in the open world", "Never in battlegrounds"
+    if not db.where then
+        if rawget(db, "raidOnly") ~= nil or rawget(db, "openWorld") ~= nil or rawget(db, "hideBG") ~= nil then
+            db.where = { solo = true, party = db.raidOnly or nil, world = db.openWorld == false or nil,
+                pvp = db.hideBG or nil }
+        else
+            db.where = { solo = true, party = true, world = true, dungeon = true, pvp = true }
+        end
+    end
     db.off = db.off or {} -- [spell] = true: not shown
     -- [spell] = true: has a button (its own list, separate from the bars' db.off)
     db.btnSpells = db.btnSpells or {
@@ -457,7 +468,7 @@ FF.Init("Cooldowns", function()
     -- Either display on, and in a raid group, dungeon or raid instance (or
     -- anywhere with open world on)
     local function active()
-        return (db.show or db.btnShow) and (db.openWorld or IsInRaid() or FF.InGroupContent()) and true or false
+        return (db.show or db.btnShow) and FF.ShowsHere(db.where) and true or false
     end
 
     -- Cooldowns every level-60 member of a class has (no talents, races or
@@ -1009,7 +1020,7 @@ FF.Init("Cooldowns", function()
         if testMembers then
             return db.show
         end
-        return db.show and active() and (IsInRaid() or (IsInGroup() and not db.raidOnly)) and next(members) ~= nil
+        return db.show and active() and IsInGroup() and next(members) ~= nil
     end
 
     local ticking -- something is on cooldown: redraw on the timer
@@ -1021,7 +1032,7 @@ FF.Init("Cooldowns", function()
             return
         end
         if not win then
-            win = FF.ListWindow("Cooldowns", "Raid Cooldowns", db.width, db.perColumn * db.columns)
+            win = FF.ListWindow("Cooldowns", "Raid Cooldowns", db.width, db.perColumn * db.columns, true)
             -- default: snug in the top-left corner of the screen
             FF.RestorePosition(win, "Cooldowns", "TOPLEFT", UIParent, "TOPLEFT", 6, -6)
             win.iconFull = true -- spell icon fills the row
@@ -1112,7 +1123,7 @@ FF.Init("Cooldowns", function()
         if testMembers then
             return db.btnShow
         end
-        return db.btnShow and active() and (IsInRaid() or (IsInGroup() and not db.raidOnly)) and next(members) ~= nil
+        return db.btnShow and active() and IsInGroup() and next(members) ~= nil
     end
 
     local function shownName(m)
@@ -1802,9 +1813,13 @@ FF.Init("Cooldowns", function()
             return id and { spell = id } or nil
         end
         local function spellLabel(spell)
-            return ("%s  (%s%s)"):format(spell, TOTEM_STATE[spell] and "totem, lasts " or "", FF.Clock(tracked[spell]))
+            return ("%s%s%s)"):format(spell, TOTEM_STATE[spell] and " (lasts " or "  (", FF.Clock(tracked[spell]))
         end
         local TEST_TIP = ("Fills the bars and buttons with made-up cooldowns for %d seconds so you can place them. Nothing is sent. Press again to clear."):format(TEST_SECONDS)
+        L:Header("Visibility")
+        L:Where("Where to show", db.where, { width = 220, dep = function() return db.show or db.btnShow end, onChange = M.Wake,
+            tip = "Tick where the window and buttons may show. Your group and the place both have to be ticked: with only Raid group and Raid instances ticked, they show in a raid group inside a raid." })
+
         L:Header("Window")
         L:Toggle("Show the raid cooldown window", db, "show", { onChange = M.Wake, tip = "The list of bars" })
         L:Buttons({ { "Unlock / lock window", function()
@@ -1813,9 +1828,6 @@ FF.Init("Cooldowns", function()
         end }, { "Test", M.Test, TEST_TIP } }, { dep = function() return db.show end })
         local on = function() return db.show end
         local anyOn = function() return db.show or db.btnShow end
-        L:Toggle("Only in raids (not parties)", db, "raidOnly", { dep = anyOn, onChange = M.Refresh })
-        L:Toggle("Also work in the open world", db, "openWorld", { dep = anyOn, tip = "Off: only in a raid group or inside a dungeon or raid",
-            onChange = M.Wake })
         L:Toggle("Only list spells that are on cooldown", db, "onlyOnCooldown", { dep = on, onChange = M.Refresh })
         L:Toggle("Show spell names", db, "showSpellName", { dep = on, onChange = M.Refresh, tip = "The spell icon is always shown" })
         L:Slider("Column width", db, "width", 100, 300, 10, { dep = on, onChange = M.Refresh })
@@ -1864,9 +1876,10 @@ FF.Init("Cooldowns", function()
         L:Toggle("Click to call cooldowns", db, "btnClick", { dep = bon, onChange = M.Refresh,
             tip = "Click a button: whisper the first player with it ready. Shift-click: ask for it in raid/party chat." })
         L:Desc("Spells with a button (separate from the bars' list below):")
+        L:Columns(2)
         for _, spell in ipairs(order) do
-            L:Toggle(spellLabel(spell), db.btnSpells, spell, { dep = bon, onChange = M.Refresh, indent = 12,
-                tip = spellTip(spell) })
+            L:Toggle(spellLabel(spell), db.btnSpells, spell, { dep = bon, onChange = M.Refresh,
+                icon = spellIcon(spell), tip = spellTip(spell) })
         end
 
         L:Header("Requests")
@@ -1893,9 +1906,10 @@ FF.Init("Cooldowns", function()
 
         L:Header("Tracked spells")
         L:Desc("Fresh Fixes, oRA3 and MRT users report their own cooldowns; anyone else shows up once you see them cast (when the game doesn't hide it; base cooldown). Utility totems show whether each shaman has one down and how long it has left. Turn off spells you don't care about.")
+        L:Columns(2)
         for _, spell in ipairs(order) do
-            L:Toggle(spellLabel(spell), db.off, spell, { invert = true, onChange = M.Refresh, indent = 12,
-                tip = spellTip(spell) })
+            L:Toggle(spellLabel(spell), db.off, spell, { invert = true, onChange = M.Refresh,
+                icon = spellIcon(spell), tip = spellTip(spell) })
         end
 
         -- spells you added: one row each with an x to remove it
@@ -1911,7 +1925,7 @@ FF.Init("Cooldowns", function()
             L:Desc("None yet - add one below.")
         end
         for _, name in ipairs(custom) do
-            L:Custom(24, function(f, width)
+            L:Custom(28, function(f, width)
                 local t = FF.Text(f)
                 t:SetPoint("LEFT", 24, 0)
                 t:SetText(("%s  %s(%s)|r"):format(name, FF.Hex(FF.C.muted), FF.Clock(db.extra[name])))

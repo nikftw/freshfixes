@@ -33,35 +33,159 @@ end
 
 -- Fonts --------------------------------------------------------------------
 -- EllesmereUI's global font when it's installed (Arial Narrow otherwise).
--- Titles and headers get the game's smooth outline (SLUG) where supported.
-FF.FONT = "Fonts\\ARIALN.TTF"
+-- All text gets the game's smooth outline (SLUG) where supported, and no drop
+-- shadow, which smudges small text. Edit boxes ("input") can't use SLUG.
+local ARIAL = "Fonts\\ARIALN.TTF"
+FF.FONT = ARIAL
 FF.MEDIA = "Interface\\AddOns\\FreshFixes\\Media\\"
-local SIZES = { small = 11, normal = 12, header = 12, title = 15, outline = 12 }
-local SMOOTH = { header = true, title = true }
+local SIZES = { small = 11, normal = 12, header = 12, title = 15, outline = 12, input = 12 }
+-- The settings windows are drawn larger (see UI.Big), in whole font sizes
+local BIG_SIZES = { small = 13, normal = 14, header = 14, title = 17, outline = 14, input = 14 }
+local SMOOTH = { small = true, normal = true, header = true, title = true }
 FF.Fonts = {}
+local bigFonts = {}
 for name in pairs(SIZES) do
-    local f = CreateFont("FreshFixesFont_" .. name)
-    f:SetTextColor(C.text[1], C.text[2], C.text[3])
-    FF.Fonts[name] = f
+    for set, prefix in pairs({ [FF.Fonts] = "FreshFixesFont_", [bigFonts] = "FreshFixesBigFont_" }) do
+        local f = CreateFont(prefix .. name)
+        f:SetTextColor(C.text[1], C.text[2], C.text[3])
+        set[name] = f
+    end
 end
 
-function FF.ApplyFonts()
+local function globalFont()
     local E = EllesmereUI
     local ok, path = pcall(function() return E and E.GetFontPath and E.GetFontPath(nil) end)
-    if ok and type(path) == "string" and path ~= "" then
-        FF.FONT = path
+    return ok and type(path) == "string" and path ~= "" and path or nil
+end
+
+local function sharedMedia()
+    return LibStub and LibStub("LibSharedMedia-3.0", true)
+end
+
+-- Fonts to pick from, for a menu. false = the default.
+function FF.FontChoices()
+    local list = { { false, globalFont() and "EllesmereUI font" or "Arial Narrow" }, { "game", "Game font" } }
+    local lsm = sharedMedia()
+    for _, name in ipairs(lsm and lsm:List("font") or {}) do
+        list[#list + 1] = { name, name }
     end
-    for name, f in pairs(FF.Fonts) do
-        local size, outline = SIZES[name], name:find("^outline")
-        local flags = outline and "OUTLINE" or (SMOOTH[name] and "OUTLINE, SLUG" or "")
-        if not pcall(f.SetFont, f, FF.FONT, size, flags) then
-            pcall(f.SetFont, f, FF.FONT, size, outline and "OUTLINE" or "")
+    return list
+end
+
+-- The file for a FontChoices pick (false = FF's own font)
+function FF.FontPath(choice)
+    local lsm = choice and choice ~= "game" and sharedMedia()
+    return choice == "game" and STANDARD_TEXT_FONT
+        or lsm and lsm:Fetch("font", choice, true)
+        or FF.FONT
+end
+
+-- Icon border styles (the ones ForeverAuras offers; the drop shadow ships
+-- with FF, so it isn't needed), plus any other addon's shared borders
+local BORDERS = {
+    { "solid", "Solid" },
+    { "Drop Shadow", "Drop Shadow", "Interface\\AddOns\\FreshFixes\\Media\\border_shadow" },
+    { "Blizzard Tooltip", "Blizzard Tooltip", "Interface\\Tooltips\\UI-Tooltip-Border" },
+    { "Blizzard Dialog", "Blizzard Dialog", "Interface\\DialogFrame\\UI-DialogBox-Border" },
+    { "Blizzard Dialog Gold", "Blizzard Dialog Gold", "Interface\\DialogFrame\\UI-DialogBox-Gold-Border" },
+    { "Blizzard Chat Bubble", "Blizzard Chat Bubble", "Interface\\Tooltips\\ChatBubble-Backdrop" },
+    { "Blizzard Party", "Blizzard Party", "Interface\\CHARACTERFRAME\\UI-Party-Border" },
+    { "Blizzard Achievement Wood", "Blizzard Achievement Wood", "Interface\\AchievementFrame\\UI-Achievement-WoodBorder" },
+}
+function FF.BorderChoices()
+    local list, seen = {}, {}
+    for _, b in ipairs(BORDERS) do
+        list[#list + 1] = { b[1], b[2] }
+        seen[b[1]] = true
+    end
+    local lsm = sharedMedia()
+    for _, name in ipairs(lsm and lsm:List("border") or {}) do
+        if not seen[name] and name ~= "None" and name ~= "Square Full White" then
+            list[#list + 1] = { name, name }
         end
-        f:SetShadowOffset((outline or SMOOTH[name]) and 0 or 1, (outline or SMOOTH[name]) and 0 or -1)
-        f:SetShadowColor(0, 0, 0, 0.6)
     end
+    return list
+end
+-- The edge file for a style ("solid" = nil: plain colour)
+function FF.BorderPath(style)
+    for _, b in ipairs(BORDERS) do
+        if b[1] == style then
+            return b[3]
+        end
+    end
+    local lsm = sharedMedia()
+    return lsm and lsm:Fetch("border", style, true) or nil
+end
+
+-- The player's picks (WindowOptions.lua): FF.core._font, _outline and _scale
+function FF.ApplyFonts()
+    local E, core = EllesmereUI, FF.core or {}
+    local lsm = core._font and core._font ~= "game" and sharedMedia()
+    FF.FONT = core._font == "game" and STANDARD_TEXT_FONT
+        or lsm and lsm:Fetch("font", core._font, true)
+        or globalFont() or ARIAL
+    local edge = core._outline or "outline"
+    local shadow = edge == "shadow"
+    edge = edge == "thick" and "THICKOUTLINE" or edge == "outline" and "OUTLINE" or ""
+    local function apply(fonts, sizes, k)
+        for name, f in pairs(fonts) do
+            -- whole pixels at any scale, so the text stays sharp
+            local size = k and math.max(1, math.floor(sizes[name] * k + 0.5)) / k or sizes[name]
+            local plainFlags = name == "outline" and "OUTLINE" or edge
+            local flags = plainFlags
+            if SMOOTH[name] and edge ~= "" then
+                flags = edge .. ", SLUG"
+                if E and type(E.SlugFlag) == "function" then -- "Never Show Slug"
+                    local found, flag = pcall(E.SlugFlag, flags)
+                    flags = found and type(flag) == "string" and flag or flags
+                end
+            end
+            local called, set = pcall(f.SetFont, f, FF.FONT, size, flags)
+            if not called or set == false then
+                pcall(f.SetFont, f, FF.FONT, size, plainFlags)
+            end
+            local drop = shadow and name ~= "outline"
+            if drop then
+                f:SetShadowColor(0, 0, 0, 0.5)
+            end
+            f:SetShadowOffset(0, drop and -1 or 0)
+        end
+    end
+    apply(FF.Fonts, SIZES)
+    local _, h = GetPhysicalScreenSize()
+    local scale = core._scale and h and h > 0 and UI.BaseScale and UI.BaseScale() * core._scale / 100 * h / 768
+    apply(bigFonts, BIG_SIZES, scale or nil)
 end
 FF.ApplyFonts()
+
+-- Larger windows -------------------------------------------------------------
+-- The settings windows (UI.Window's opts.big) are about 15% larger than
+-- everything else. Rather than scaling the frame, which blurs text, their
+-- fonts and sizes are larger: UI.Big(20) = 24, always an even pixel count.
+function UI.Big(n)
+    return 2 * math.floor(n * 1.15 / 2 + 0.5)
+end
+local Big = UI.Big
+
+local function isBig(f)
+    while f and not (f.IsForbidden and f:IsForbidden()) do
+        if f.ffBig then
+            return true
+        end
+        f = f.GetParent and f:GetParent()
+    end
+    return false
+end
+
+-- A size for something inside parent
+local function fit(parent, n)
+    return isBig(parent) and Big(n) or n
+end
+
+-- The fonts for text inside f
+function FF.FontsFor(f)
+    return isBig(f) and bigFonts or FF.Fonts
+end
 
 -- Surfaces -----------------------------------------------------------------
 local function px(t, horizontal)
@@ -124,9 +248,72 @@ end
 
 function FF.Text(parent, font, layer)
     local fs = parent:CreateFontString(nil, layer or "OVERLAY")
-    fs:SetFontObject(FF.Fonts[font or "normal"])
+    fs:SetFontObject(FF.FontsFor(parent)[font or "normal"])
     return fs
 end
+
+-- Window scale ---------------------------------------------------------------
+-- Pop-up windows ignore the player's UI scale, so they are the same size for
+-- everyone on the same resolution: one unit is one screen pixel up to 1440p
+-- (anything else blurs the text), and above that they keep the share of the
+-- screen they have at 1440p.
+local MIN_SCALE = 768 / 1440
+local function windowScale()
+    local _, h = GetPhysicalScreenSize()
+    return h and h > 0 and math.max(768 / h, MIN_SCALE) or MIN_SCALE
+end
+
+UI.BaseScale = windowScale
+
+-- The settings windows also follow the player's own scale, as far as they fit
+local function scaleFor(f)
+    local s = windowScale()
+    local own = f.ffBig and FF.core and FF.core._scale
+    if own then
+        s = s * own / 100
+        local w, h = GetPhysicalScreenSize()
+        if w and h and w > 0 and h > 0 then
+            s = math.min(s, 768 / f.ffH, 768 * w / h / f.ffW)
+        end
+    end
+    return s
+end
+
+local function fixScale(f)
+    f.ffFixedScale = true
+    f:SetIgnoreParentScale(true)
+    f:SetScale(scaleFor(f))
+end
+
+-- The scale, resolution or game window size changed. live: it's still moving.
+function UI.ApplyScale(live)
+    for _, f in ipairs(UI.windows or {}) do
+        if f.ffFixedScale then
+            local old, new = f:GetScale(), scaleFor(f)
+            local p, _, rp, x, y = f:GetPoint()
+            f:SetScale(new)
+            if old and p and old ~= new then -- stays where it is on screen
+                f:ClearAllPoints()
+                f:SetPoint(p, UIParent, rp or p, (x or 0) * old / new, (y or 0) * old / new)
+            end
+            if not live and FF.core and FF.core.pos and FF.core.pos[f.id] then
+                FF.SavePosition(f, f.id)
+            end
+        end
+    end
+    if not live then
+        FF.ApplyFonts()
+    end
+end
+
+FF.On("DISPLAY_SIZE_CHANGED", function()
+    for _, f in ipairs(UI.windows or {}) do
+        if f.ffFixedScale then
+            f:SetScale(scaleFor(f))
+        end
+    end
+    FF.ApplyFonts()
+end)
 
 -- Tooltip --------------------------------------------------------------------
 -- Our own flat tooltip (1px border, no Blizzard backdrop).
@@ -148,6 +335,18 @@ local function ensureTip()
     return tip
 end
 
+-- Match the window the owner sits in; anything else follows the UI scale.
+local function scaleTip(owner)
+    local f = owner
+    while f and not (f.IsForbidden and f:IsForbidden()) and not f.ffFixedScale do
+        f = f:GetParent()
+    end
+    tip:SetScale(f and f.ffFixedScale and f:GetEffectiveScale() / UIParent:GetEffectiveScale() or 1)
+    local fonts = FF.FontsFor(owner)
+    tip.title:SetFontObject(fonts.header)
+    tip.body:SetFontObject(fonts.normal)
+end
+
 local function hideTipRows()
     if not tip or not tip.rows then return end
     for _, row in ipairs(tip.rows) do
@@ -160,6 +359,7 @@ function FF.Tip(owner, text, title)
         return
     end
     ensureTip()
+    scaleTip(owner)
     hideTipRows()
     tip.body:Show()
     tip.title:SetText(title or "")
@@ -172,7 +372,7 @@ function FF.Tip(owner, text, title)
     end
     tip.body:SetWidth(0)
     tip.body:SetText(text)
-    local w = math.min(280, math.max(tip.body:GetStringWidth(), title and tip.title:GetStringWidth() or 0))
+    local w = math.min(fit(owner, 280), math.max(tip.body:GetStringWidth(), title and tip.title:GetStringWidth() or 0))
     tip.body:SetWidth(w)
     tip:SetSize(w + 16, tip.body:GetStringHeight() + (title and tip.title:GetStringHeight() + 4 or 0) + 14)
     tip:ClearAllPoints()
@@ -186,6 +386,7 @@ function FF.TipRich(owner, title, lines)
         return
     end
     ensureTip()
+    scaleTip(owner)
     tip.body:Hide()
     tip.title:SetText(title or "")
     tip.title:SetShown(title ~= nil)
@@ -263,7 +464,7 @@ end
 -- Button ---------------------------------------------------------------------
 function UI.Button(parent, text, w, h, onClick, tip)
     local b = CreateFrame("Button", nil, parent)
-    b:SetSize(w or 100, h or 22)
+    b:SetSize(fit(parent, w or 100), fit(parent, h or 22))
     FF.Skin(b, "row")
     b.text = FF.Text(b)
     b.text:SetPoint("CENTER")
@@ -291,7 +492,7 @@ end
 -- Close "x" for windows
 function UI.CloseButton(parent, onClick)
     local b = CreateFrame("Button", nil, parent)
-    b:SetSize(20, 20)
+    b:SetSize(fit(parent, 20), fit(parent, 20))
     b.text = FF.Text(b, "title")
     b.text:SetPoint("CENTER", 0, 1)
     b.text:SetText("×")
@@ -311,10 +512,10 @@ end
 -- Toggle switch ----------------------------------------------------------------
 function UI.Toggle(parent, get, set, tip)
     local t = CreateFrame("Button", nil, parent)
-    t:SetSize(30, 14)
+    t:SetSize(fit(parent, 30), fit(parent, 14))
     FF.Skin(t, "row")
     t.knob = t:CreateTexture(nil, "ARTWORK")
-    t.knob:SetSize(10, 10)
+    t.knob:SetSize(fit(parent, 10), fit(parent, 10))
     t.ffTip = tip
     function t:Refresh()
         local on = get() and true or false
@@ -351,15 +552,24 @@ end
 function UI.Slider(parent, w, min, max, step, get, set, fmt)
     local s = CreateFrame("Slider", nil, parent)
     s:SetOrientation("HORIZONTAL")
-    s:SetSize(w, 8)
+    local big = isBig(parent)
+    s:SetSize(fit(parent, w), big and 16 or 8)
     s:SetMinMaxValues(min, max)
     s:SetValueStep(step)
     if s.SetObeyStepOnDrag then
         s:SetObeyStepOnDrag(true)
     end
-    FF.Skin(s, "row")
+    if big then -- a thin line; the whole height still takes clicks
+        local track = s:CreateTexture(nil, "BACKGROUND")
+        track:SetPoint("LEFT")
+        track:SetPoint("RIGHT")
+        track:SetHeight(4)
+        track:SetColorTexture(C.border[1], C.border[2], C.border[3], 1)
+    else
+        FF.Skin(s, "row")
+    end
     local thumb = s:CreateTexture(nil, "OVERLAY")
-    thumb:SetSize(6, 14)
+    thumb:SetSize(big and 8 or 6, fit(parent, 14))
     thumb:SetColorTexture(C.accent[1], C.accent[2], C.accent[3], 1)
     s:SetThumbTexture(thumb)
     s.value = FF.Text(s, "small")
@@ -404,38 +614,69 @@ function UI.Slider(parent, w, min, max, step, get, set, fmt)
 end
 
 -- Dropdown ---------------------------------------------------------------------
-local menu, catcher
+local menu
 local function closeMenu()
     if menu then
         menu:Hide()
-        catcher:Hide()
     end
 end
 
-local function openMenu(owner, options, onPick)
+local MENU_ROWS = 24 -- longer menus scroll with the wheel
+local function openMenu(owner, all, onPick, first)
+    first = math.max(0, math.min(first or 0, #all - MENU_ROWS))
+    local options = all
+    if #all > MENU_ROWS then
+        options = {}
+        for i = 1, MENU_ROWS do
+            options[i] = all[first + i]
+        end
+    end
     if not menu then
-        catcher = CreateFrame("Button", nil, UIParent)
-        catcher:SetAllPoints(UIParent)
-        catcher:SetFrameStrata("FULLSCREEN_DIALOG")
-        catcher:SetScript("OnClick", closeMenu)
         menu = CreateFrame("Frame", nil, UIParent)
         menu:SetFrameStrata("FULLSCREEN_DIALOG")
-        menu:SetFrameLevel(catcher:GetFrameLevel() + 10)
+        menu:SetFrameLevel(100)
+        menu:SetClampedToScreen(true)
+        menu:EnableMouse(true)
+        -- A press anywhere else closes it, and still reaches the game
+        menu:SetScript("OnShow", function(self)
+            self:RegisterEvent("GLOBAL_MOUSE_DOWN")
+        end)
+        menu:SetScript("OnHide", function(self)
+            self:UnregisterEvent("GLOBAL_MOUSE_DOWN")
+        end)
+        menu:SetScript("OnEvent", function(self)
+            if not self:IsMouseOver() and not self.owner:IsMouseOver() then
+                closeMenu()
+            end
+        end)
+        -- so does whatever opened it going away
+        menu:SetScript("OnUpdate", function(self)
+            if not self.owner:IsVisible() then
+                closeMenu()
+            end
+        end)
+        menu:Hide()
         FF.Skin(menu, "panel")
         menu.items = {}
     end
     -- Size to the longest label (+ padding) so names aren't clipped at low UI scales.
-    local needW = math.max(owner:GetWidth() or 0, 120)
+    local rowH, font = fit(owner, 20), FF.FontsFor(owner).normal
+    local needW = math.max(owner:GetWidth() or 0, 120, menu:IsShown() and menu.owner == owner and menu:GetWidth() or 0)
     for i, opt in ipairs(options) do
         local it = menu.items[i]
         if not it then
             it = CreateFrame("Button", nil, menu)
-            it:SetHeight(20)
             it.text = FF.Text(it)
             it.text:SetJustifyH("LEFT")
             it.hl = it:CreateTexture(nil, "HIGHLIGHT")
             it.hl:SetAllPoints()
             it.hl:SetColorTexture(1, 1, 1, 0.08)
+            it.box = it:CreateTexture(nil, "ARTWORK")
+            it.box:SetColorTexture(C.border[1], C.border[2], C.border[3], 1)
+            it.box:SetPoint("LEFT", 7, 0)
+            it.check = it:CreateTexture(nil, "OVERLAY")
+            it.check:SetColorTexture(C.accent[1], C.accent[2], C.accent[3], 1)
+            it.check:SetPoint("CENTER", it.box)
             -- options may carry item = itemID: hovering shows the item tooltip
             it:SetScript("OnEnter", function(self)
                 local id = self.opt and self.opt.item
@@ -451,13 +692,27 @@ local function openMenu(owner, options, onPick)
             menu.items[i] = it
         end
         it.opt = opt
-        it:SetPoint("TOPLEFT", 1, -1 - (i - 1) * 20)
+        it:SetHeight(rowH)
+        it.text:SetFontObject(font)
+        it:SetPoint("TOPLEFT", 1, -1 - (i - 1) * rowH)
         it:SetPoint("RIGHT", -1, 0)
         it.text:ClearAllPoints()
-        it.text:SetPoint("LEFT", 6, 0)
+        -- tick = function: a box to tick, and the menu stays open. head: a heading.
+        local inset = opt.tick and rowH + 4 or 6
+        it.box:SetSize(rowH - 9, rowH - 9)
+        it.check:SetSize(rowH - 15, rowH - 15)
+        it.box:SetShown(opt.tick and true or false)
+        it.check:SetShown(opt.tick and opt.tick() and true or false)
+        it:EnableMouse(not opt.head)
+        it.text:SetPoint("LEFT", inset, 0)
         it.text:SetText(opt[2])
-        needW = math.max(needW, (it.text:GetStringWidth() or 0) + 20)
-        it:SetScript("OnClick", function()
+        needW = math.max(needW, (it.text:GetStringWidth() or 0) + inset + 14)
+        it:SetScript("OnClick", function(self)
+            if opt.tick then
+                onPick(opt[1])
+                self.check:SetShown(opt.tick() and true or false)
+                return
+            end
             closeMenu()
             onPick(opt[1])
         end)
@@ -466,36 +721,47 @@ local function openMenu(owner, options, onPick)
     for i = #options + 1, #menu.items do
         menu.items[i]:Hide()
     end
-    menu:SetSize(needW, #options * 20 + 2)
+    menu:SetSize(needW, #options * rowH + 2)
     for i = 1, #options do
         local it = menu.items[i]
         it.text:SetPoint("RIGHT", -6, 0)
     end
+    menu.owner = owner
+    -- the menu takes its button's own background (C.panel unless it set one)
+    FF.SetBg(menu, owner.ffMenuBg or C.panel)
+    menu:EnableMouseWheel(#all > MENU_ROWS)
+    menu:SetScript("OnMouseWheel", function(_, delta)
+        openMenu(owner, all, onPick, first - delta * 3)
+    end)
     menu:ClearAllPoints()
     menu:SetPoint("TOPLEFT", owner, "BOTTOMLEFT", 0, -1)
     menu:SetScale(owner:GetEffectiveScale() / UIParent:GetEffectiveScale())
-    catcher:Show()
     menu:Show()
 end
 
 -- options = { {value, label, item = itemID?}, ... }; onPick(value)
 function UI.OpenMenu(owner, options, onPick)
+    if menu and menu:IsShown() and menu.owner == owner then
+        closeMenu() -- a second click on the same button
+        return
+    end
     openMenu(owner, options, onPick)
 end
 
 -- options = { {value, label}, ... }
 function UI.Dropdown(parent, w, options, get, set)
     local d = CreateFrame("Button", nil, parent)
-    d:SetSize(w, 20)
+    d:SetSize(fit(parent, w), fit(parent, 20))
     FF.Skin(d, "row")
     d.text = FF.Text(d)
     d.text:SetPoint("LEFT", 6, 0)
-    d.text:SetPoint("RIGHT", -16, 0)
+    d.text:SetPoint("RIGHT", -22, 0)
     d.text:SetJustifyH("LEFT")
-    d.arrow = FF.Text(d, "small")
-    d.arrow:SetPoint("RIGHT", -5, 0)
-    d.arrow:SetText("v")
-    d.arrow:SetTextColor(C.muted[1], C.muted[2], C.muted[3])
+    d.arrow = d:CreateTexture(nil, "OVERLAY")
+    d.arrow:SetSize(fit(parent, 12), fit(parent, 12))
+    d.arrow:SetPoint("RIGHT", -6, 0)
+    d.arrow:SetTexture(FF.MEDIA .. "caret", nil, nil, "TRILINEAR")
+    d.arrow:SetVertexColor(C.muted[1], C.muted[2], C.muted[3])
     function d:Refresh()
         local v = get()
         local label = tostring(v)
@@ -519,11 +785,11 @@ function UI.Dropdown(parent, w, options, get, set)
     end)
     d:SetScript("OnEnter", function(self)
         FF.SetBorder(self, C.accent)
-        self.arrow:SetTextColor(C.accent[1], C.accent[2], C.accent[3])
+        self.arrow:SetVertexColor(C.accent[1], C.accent[2], C.accent[3])
     end)
     d:SetScript("OnLeave", function(self)
         FF.SetBorder(self, C.border)
-        self.arrow:SetTextColor(C.muted[1], C.muted[2], C.muted[3])
+        self.arrow:SetVertexColor(C.muted[1], C.muted[2], C.muted[3])
     end)
     d:Refresh()
     return d
@@ -532,10 +798,11 @@ end
 -- Edit box -------------------------------------------------------------------
 function UI.Input(parent, w, h, get, set, multiline)
     local holder = CreateFrame("Frame", nil, parent)
-    holder:SetSize(w, h or 20)
+    w, h = fit(parent, w), fit(parent, h or 20)
+    holder:SetSize(w, h)
     FF.Skin(holder, "row")
     local e = CreateFrame("EditBox", nil, holder)
-    e:SetFontObject(FF.Fonts.normal)
+    e:SetFontObject(FF.FontsFor(holder).input)
     e:SetAutoFocus(false)
     e:SetTextInsets(5, 5, 2, 2)
     if multiline then
@@ -598,7 +865,7 @@ end
 -- Colour swatch ----------------------------------------------------------------
 function UI.Color(parent, get, set)
     local b = CreateFrame("Button", nil, parent)
-    b:SetSize(36, 16)
+    b:SetSize(fit(parent, 36), fit(parent, 16))
     FF.Skin(b, "row")
     b.swatch = b:CreateTexture(nil, "ARTWORK")
     b.swatch:SetPoint("TOPLEFT", 2, -2)
@@ -609,10 +876,18 @@ function UI.Color(parent, get, set)
     end
     b:SetScript("OnClick", function(self)
         local c = get()
-        local old = { r = c.r, g = c.g, b = c.b }
+        local old = { r = c.r, g = c.g, b = c.b, a = c.a }
         local function apply()
             local r, g, bl = ColorPickerFrame:GetColorRGB()
-            set({ r = r, g = g, b = bl })
+            local a
+            if c.a then -- has an opacity
+                if ColorPickerFrame.GetColorAlpha then
+                    a = ColorPickerFrame:GetColorAlpha()
+                else
+                    a = OpacitySliderFrame and 1 - OpacitySliderFrame:GetValue() or c.a
+                end
+            end
+            set({ r = r, g = g, b = bl, a = a })
             self:Refresh()
         end
         local function cancel()
@@ -621,12 +896,13 @@ function UI.Color(parent, get, set)
         end
         if ColorPickerFrame.SetupColorPickerAndShow then
             ColorPickerFrame:SetupColorPickerAndShow({
-                r = c.r, g = c.g, b = c.b, hasOpacity = false,
-                swatchFunc = apply, cancelFunc = cancel,
+                r = c.r, g = c.g, b = c.b, hasOpacity = c.a ~= nil, opacity = c.a,
+                swatchFunc = apply, opacityFunc = apply, cancelFunc = cancel,
             })
         else
             ColorPickerFrame.func, ColorPickerFrame.cancelFunc = apply, cancel
-            ColorPickerFrame.hasOpacity = false
+            ColorPickerFrame.hasOpacity = c.a ~= nil
+            ColorPickerFrame.opacity, ColorPickerFrame.opacityFunc = 1 - (c.a or 1), apply
             ColorPickerFrame:SetColorRGB(c.r, c.g, c.b)
             ColorPickerFrame:Hide()
             ColorPickerFrame:Show()
@@ -738,11 +1014,17 @@ end
 -- Every title bar: 18px, small font centred vertically, 1px line below it.
 UI.TITLE_H = 18
 
+-- opts.big: drawn larger (the settings windows)
+-- opts.hud: an on-screen display, so it follows the UI scale like the rest of the HUD
 function UI.Window(id, title, w, h, opts)
     opts = opts or {}
     local name = "FreshFixes" .. id .. "Window"
     local f = CreateFrame("Frame", name, UIParent)
-    f.id = id
+    f.id, f.ffBig, f.ffW, f.ffH = id, opts.big, w, h
+    if not opts.hud then
+        fixScale(f) -- before anything is sized to whole pixels
+    end
+    f.titleH = fit(f, UI.TITLE_H)
     f:SetSize(w, h)
     f:SetFrameStrata(opts.strata or "MEDIUM")
     f:SetToplevel(true)
@@ -751,17 +1033,18 @@ function UI.Window(id, title, w, h, opts)
     local function clampCorner()
         local cw, ch = f:GetSize()
         cw, ch = tonumber(cw) or w, tonumber(ch) or h
-        f:SetClampRectInsets(0, -math.max(0, cw - 60), 0, math.max(0, ch - UI.TITLE_H))
+        f:SetClampRectInsets(0, -math.max(0, cw - 60), 0, math.max(0, ch - f.titleH))
     end
     clampCorner()
     f:HookScript("OnSizeChanged", clampCorner)
     f:SetMovable(true)
     f:EnableMouse(true)
-    FF.Skin(f, "bg")
+    -- the settings window is solid, so nothing behind it looks like part of a page
+    FF.Skin(f, opts.big and { C.bg[1], C.bg[2], C.bg[3], 1 } or "bg")
     local bar = CreateFrame("Frame", nil, f)
     bar:SetPoint("TOPLEFT", 1, -1)
     bar:SetPoint("TOPRIGHT", -1, -1)
-    bar:SetHeight(UI.TITLE_H)
+    bar:SetHeight(f.titleH)
     FF.Skin(bar, "panel", false)
     bar:EnableMouse(true)
     bar:RegisterForDrag("LeftButton")
@@ -783,15 +1066,15 @@ function UI.Window(id, title, w, h, opts)
     f.title = FF.Text(bar, "small")
     -- pinned left and right so the text never shifts when it changes
     f.title:SetPoint("LEFT", 5, 0)
-    f.title:SetPoint("RIGHT", -(UI.TITLE_H + 2), 0)
+    f.title:SetPoint("RIGHT", -(f.titleH + 2), 0)
     f.title:SetJustifyH("LEFT")
     f.title:SetWordWrap(false)
     f.title:SetText(title)
     f.close = UI.CloseButton(bar, function()
         f:Hide()
     end)
-    f.close:SetSize(UI.TITLE_H, UI.TITLE_H)
-    f.close.text:SetFontObject(FF.Fonts.normal)
+    f.close:SetSize(f.titleH, f.titleH)
+    f.close.text:SetFontObject(FF.FontsFor(f).normal)
     f.close:SetPoint("RIGHT", 0, 0)
     if not opts.keepOpen then
         tinsert(UISpecialFrames, name)
@@ -833,8 +1116,10 @@ end
 local Layout = {}
 Layout.__index = Layout
 
-local ROW = 26
-local LABEL_W = 230
+-- in pixels of the (larger) settings window; widths that modules pass in are
+-- enlarged by the widgets themselves
+local ROW = 30
+local PAD, COL_GAP = 14, 24 -- card edge to content; between columns
 
 function UI.Layout(parent, width)
     return setmetatable({ parent = parent, width = width, y = 8, refreshers = {}, widgets = {}, toggles = {}, labels = {} }, Layout)
@@ -886,7 +1171,7 @@ function Layout:Refresh()
         if it.dep then
             local ok, why = it.dep()
             local on = ok and true or false
-            it.w:SetAlpha(on and 1 or 0.35)
+            it.w:SetAlpha(on and 1 or 0.18)
             if it.w.EnableMouse then
                 it.w:EnableMouse(on)
             end
@@ -907,22 +1192,119 @@ function Layout:Refresh()
     end
 end
 
-local function label(self, text, y, tip, indent)
+-- Lay the rows that follow out in n columns, left to right; Columns() ends it
+-- (so do headers and descriptions).
+function Layout:Columns(n)
+    self.cols = n and { n = n, i = 0 } or nil
+end
+
+-- Taller rows for the rest of the page: hovering anywhere on one lights it up
+-- and shows its tip, so the page itself needs no explanations
+function Layout:Roomy()
+    self.rowH = 36
+end
+
+-- Room for one row: its left edge, top and width. Rows that follow each other
+-- are separated by a thin line.
+function Layout:Row(h)
+    local x, w, line = PAD, self.width - 2 * PAD, nil
+    local cols = self.cols
+    local c = cols and cols.i % cols.n or 0
+    local y
+    if c == 0 then
+        line = self.rowEnd == self.y
+        y = self:Take(math.max(h or ROW, self.rowH or 0))
+        self.rowEnd = self.y
+    end
+    if cols then
+        if c == 0 then
+            cols.y, cols.line = y, line
+        end
+        y, line = cols.y, cols.line
+        cols.i = cols.i + 1
+        w = math.floor((w - COL_GAP * (cols.n - 1)) / cols.n)
+        x = x + c * (w + COL_GAP)
+    end
+    if line then
+        local t = self.parent:CreateTexture(nil, "BACKGROUND", nil, -6)
+        t:SetPoint("TOPLEFT", x, y)
+        t:SetSize(w, 1)
+        t:SetColorTexture(C.cardBd[1], C.cardBd[2], C.cardBd[3], 1)
+    end
+    return x, y, w
+end
+
+-- A row with a label on the left; control(...) puts its widget on the right
+local function label(self, text, o, h)
+    local x, y, w = self:Row(h)
     self.labels[#self.labels + 1] = { text = text, y = -y, header = self.header }
+    local right, indent = x + w, o.indent or 0
+    local rowH = self.rowH or ROW
+    local lit -- roomy rows: makes a widget light the row up too
+    if self.rowH then
+        local glow = self.parent:CreateTexture(nil, "BACKGROUND", nil, -5)
+        glow:SetPoint("TOPLEFT", x - 7, y)
+        glow:SetSize(w + 14, rowH)
+        glow:SetColorTexture(C.accent[1], C.accent[2], C.accent[3], 0.12)
+        glow:Hide()
+        local row = CreateFrame("Frame", nil, self.parent)
+        row:SetAllPoints(glow)
+        row:EnableMouse(true)
+        row.ffTip = o.tip
+        function lit(f)
+            f:HookScript("OnEnter", function()
+                glow:Show()
+                tipEnter(row)
+            end)
+            f:HookScript("OnLeave", function()
+                glow:Hide()
+                tipLeave(row)
+            end)
+        end
+        lit(row)
+    end
+    if o.icon then
+        local icon = self.parent:CreateTexture(nil, "ARTWORK")
+        icon:SetSize(20, 20)
+        icon:SetPoint("TOPLEFT", x + indent, y - (rowH - 20) / 2)
+        icon:SetTexture(o.icon)
+        icon:SetTexCoord(0.08, 0.92, 0.08, 0.92)
+        indent = indent + 28
+        self:Track(icon, o.dep, o.why)
+        o.iconTexture = icon
+    end
     local fs = FF.Text(self.parent)
-    fs:SetPoint("TOPLEFT", 12 + (indent or 0), y - 5)
-    fs:SetWidth(LABEL_W - (indent or 0))
+    fs:SetPoint("LEFT", self.parent, "TOPLEFT", x + indent, y - rowH / 2)
     fs:SetJustifyH("LEFT")
     fs:SetWordWrap(false)
     fs:SetText(text)
-    if tip then
+    if o.tip and not lit then
         local hit = CreateFrame("Frame", nil, self.parent)
         hit:SetAllPoints(fs)
-        hit.ffTip = tip
+        hit.ffTip = o.tip
         hit:SetScript("OnEnter", tipEnter)
         hit:SetScript("OnLeave", tipLeave)
     end
-    return fs
+    -- extra: room to the right of the widget; shrink: it may get narrower to fit
+    local function control(widget, extra, shrink)
+        extra = extra or 0
+        local room = w - indent - extra - 12
+        if shrink then
+            local most = room - math.ceil(fs:GetStringWidth() or 0)
+            widget:SetWidth(math.max(60, math.min(widget:GetWidth(), most)))
+        end
+        local high = math.min(widget:GetHeight(), ROW - 6)
+        widget:SetPoint("TOPRIGHT", self.parent, "TOPLEFT", right - extra, y - (rowH - high) / 2)
+        if lit then
+            widget:SetFrameLevel(self.parent:GetFrameLevel() + 3) -- above the row
+            lit(widget)
+            if widget.edit then
+                lit(widget.edit)
+            end
+        end
+        fs:SetWidth(math.max(40, room - widget:GetWidth()))
+    end
+    return fs, control
 end
 
 local function changed(o)
@@ -938,7 +1320,7 @@ function Layout:CloseCard()
         return
     end
     self.cardTop = nil
-    local h, w, p = self.y - top + 4, self.width - 12, self.parent
+    local h, w, p = self.y - top + 5, self.width - 12, self.parent
     -- drawn as background textures on the page, so text and widgets sit on top
     local fill = p:CreateTexture(nil, "BACKGROUND", nil, -8)
     fill:SetPoint("TOPLEFT", 6, -top)
@@ -950,38 +1332,67 @@ function Layout:CloseCard()
         t:SetSize(side[3], side[4])
         t:SetColorTexture(C.cardBd[1], C.cardBd[2], C.cardBd[3], 1)
     end
-    self.y = self.y + 12
+    self.y = self.y + 14
 end
 
-function Layout:Header(text)
+UI.HEADER_H = 36
+-- tip: pops up under the heading when you hover it
+function Layout:Header(text, tipText)
+    self.cols = nil
     self:CloseCard()
     self.cardTop = self.y
-    local y = self:Take(32)
+    local y = self:Take(UI.HEADER_H)
     self.header = text
     self.labels[#self.labels + 1] = { text = text, y = -y, isHeader = true }
     local fs = FF.Text(self.parent, "small")
-    fs:SetPoint("TOPLEFT", 12, y - 14)
+    fs:SetPoint("TOPLEFT", 14, y - 16)
     fs:SetText(text:upper())
     fs:SetTextColor(C.accent[1], C.accent[2], C.accent[3])
+    if tipText then
+        local hit = CreateFrame("Frame", nil, self.parent)
+        hit:SetPoint("TOPLEFT", fs, -4, 6)
+        hit:SetPoint("BOTTOMRIGHT", fs, 4, -6)
+        hit:EnableMouse(true)
+        hit:SetScript("OnEnter", function(f)
+            fs:SetTextColor(C.text[1], C.text[2], C.text[3])
+            FF.Tip(f, tipText)
+            tip:ClearAllPoints()
+            tip:SetPoint("TOPLEFT", f, "BOTTOMLEFT", 0, 0)
+        end)
+        hit:SetScript("OnLeave", function()
+            fs:SetTextColor(C.accent[1], C.accent[2], C.accent[3])
+            FF.HideTip()
+        end)
+    end
     return fs
+end
+
+-- A button at the right end of the header just added
+function Layout:HeaderButton(text, fn, tip, o)
+    o = o or {}
+    local top = self.cardTop or self.y
+    local btn = UI.Button(self.parent, text, math.max(80, #text * 7 + 20), 22, fn, tip)
+    btn:SetPoint("TOPRIGHT", self.parent, "TOPLEFT", self.width - PAD, -(top + 9))
+    self.labels[#self.labels + 1] = { text = text, y = top, header = self.header }
+    return self:Track(btn, o.dep, o.why)
 end
 
 function Layout:Desc(text)
+    self.cols = nil
     local fs = FF.Text(self.parent, "small")
-    fs:SetPoint("TOPLEFT", 12, -self.y - 2)
-    fs:SetWidth(self.width - 24)
+    fs:SetPoint("TOPLEFT", 14, -self.y - 2)
+    fs:SetWidth(self.width - 28)
     fs:SetJustifyH("LEFT")
     fs:SetTextColor(C.muted[1], C.muted[2], C.muted[3])
     fs:SetText(text)
-    self.y = self.y + fs:GetStringHeight() + 8
+    self.y = self.y + math.ceil(fs:GetStringHeight()) + 10
     return fs
 end
 
--- o = { tip, dep = function() return enabled end, onChange, indent }
+-- o = { tip, dep = function() return enabled end, onChange, indent, icon }
 function Layout:Toggle(text, db, key, o)
     o = o or {}
-    local y = self:Take(ROW)
-    local fs = label(self, text, y, o.tip, o.indent)
+    local fs, control = label(self, text, o)
     local t = UI.Toggle(self.parent, function()
         if o.invert then
             return not db[key]
@@ -995,7 +1406,22 @@ function Layout:Toggle(text, db, key, o)
         changed(o)
         self:Refresh()
     end, o.tip)
-    t:SetPoint("TOPLEFT", LABEL_W + 20, y - 4)
+    control(t)
+    if o.icon then -- greyed out while the switch is off
+        local icon, refresh = o.iconTexture, t.Refresh
+        function t:Refresh()
+            refresh(self)
+            local on = db[key] and true or false
+            if o.invert then
+                on = not on
+            end
+            local c = on and C.text or C.muted
+            fs:SetTextColor(c[1], c[2], c[3])
+            icon:SetDesaturated(not on)
+            icon:SetVertexColor(on and 1 or 0.6, on and 1 or 0.6, on and 1 or 0.6)
+        end
+        t:Refresh()
+    end
     self:Track(fs, o.dep, o.why)
     self:Track(t, o.dep, o.why)
     self.toggles[#self.toggles + 1] = { text = text, dep = o.dep, get = function()
@@ -1009,23 +1435,21 @@ end
 
 function Layout:Slider(text, db, key, min, max, step, o)
     o = o or {}
-    local y = self:Take(ROW)
-    local fs = label(self, text, y, o.tip, o.indent)
+    local fs, control = label(self, text, o)
     local s = UI.Slider(self.parent, o.width or 180, min, max, step, function()
         return db[key]
     end, function(v)
         db[key] = v
         changed(o)
     end, o.fmt)
-    s:SetPoint("TOPLEFT", LABEL_W + 20, y - 6)
+    control(s, 52, true) -- room for the value
     self:Track(fs, o.dep, o.why)
     return self:Track(s, o.dep, o.why)
 end
 
 function Layout:Select(text, db, key, options, o)
     o = o or {}
-    local y = self:Take(ROW)
-    local fs = label(self, text, y, o.tip, o.indent)
+    local fs, control = label(self, text, o)
     local d = UI.Dropdown(self.parent, o.width or 180, options, function()
         return db[key]
     end, function(v)
@@ -1033,7 +1457,30 @@ function Layout:Select(text, db, key, options, o)
         changed(o)
         self:Refresh()
     end)
-    d:SetPoint("TOPLEFT", LABEL_W + 20, y - 3)
+    control(d, 0, true)
+    self:Track(fs, o.dep, o.why)
+    return self:Track(d, o.dep, o.why)
+end
+
+-- A dropdown with boxes to tick for where something shows (see FF.WHERE)
+function Layout:Where(text, off, o)
+    o = o or {}
+    local options = {}
+    for _, section in ipairs(FF.WHERE) do
+        options[#options + 1] = { false, FF.Hex(C.muted) .. section.title .. "|r", head = true }
+        for _, c in ipairs(section) do
+            options[#options + 1] = { c[1], c[2], tick = function() return not off[c[1]] end }
+        end
+    end
+    local fs, control = label(self, text, o)
+    local d = UI.Dropdown(self.parent, o.width or 180, options, function()
+        return FF.WhereText(off)
+    end, function(key)
+        off[key] = not off[key] or nil
+        changed(o)
+    end)
+    d.text:SetWordWrap(false)
+    control(d, 0, true)
     self:Track(fs, o.dep, o.why)
     return self:Track(d, o.dep, o.why)
 end
@@ -1041,8 +1488,7 @@ end
 function Layout:Input(text, db, key, o)
     o = o or {}
     local h = o.lines and (o.lines * 15 + 8) or 20
-    local y = self:Take(math.max(ROW, h + 6))
-    local fs = label(self, text, y, o.tip, o.indent)
+    local fs, control = label(self, text, o, math.max(ROW, Big(h) + 6))
     local box = UI.Input(self.parent, o.width or 220, h, function()
         if o.get then
             return o.get()
@@ -1057,23 +1503,32 @@ function Layout:Input(text, db, key, o)
         changed(o)
         self:Refresh()
     end, o.lines ~= nil)
-    box:SetPoint("TOPLEFT", LABEL_W + 20, y - 3)
+    control(box, 0, not o.lines)
     self:Track(fs, o.dep, o.why)
     return self:Track(box, o.dep, o.why)
 end
 
+-- o.alpha: it has an opacity too. o.reset: a button that puts the default back.
 function Layout:Color(text, db, key, default, o)
     o = o or {}
-    local y = self:Take(ROW)
-    local fs = label(self, text, y, o.tip, o.indent)
+    local fs, control = label(self, text, o)
     local c = UI.Color(self.parent, function()
         local v = db[key] or default
-        return { r = v.r, g = v.g, b = v.b }
+        return { r = v.r, g = v.g, b = v.b, a = o.alpha and (v.a or default.a or 1) or nil }
     end, function(v)
         db[key] = v
         changed(o)
     end)
-    c:SetPoint("TOPLEFT", LABEL_W + 20, y - 5)
+    local reset = o.reset and UI.Button(self.parent, "Reset", 50, 18, function()
+        db[key] = { r = default.r, g = default.g, b = default.b, a = default.a }
+        changed(o)
+        self:Refresh()
+    end)
+    control(c, reset and reset:GetWidth() + 8 or 0)
+    if reset then
+        reset:SetPoint("LEFT", c, "RIGHT", 8, 0)
+        self:Track(reset, o.dep, o.why)
+    end
     self:Track(fs, o.dep, o.why)
     return self:Track(c, o.dep, o.why)
 end
@@ -1081,19 +1536,27 @@ end
 -- buttons = { { "Text", fn, tip }, ... }
 function Layout:Buttons(buttons, o)
     o = o or {}
-    local y = self:Take(30)
-    local x = 12
+    local x, y, room
+    if self.cols then
+        x, y, room = self:Row()
+        y = y + 2
+    else
+        x, y, room = PAD, self:Take(34), (self.width or 0) - 2 * PAD
+    end
     -- a row that would run past the card shrinks its buttons to fit
     local widths, total = {}, 0
     for i, b in ipairs(buttons) do
-        widths[i] = math.max(80, #b[1] * 7 + 20)
+        widths[i] = Big(math.max(80, #b[1] * 7 + 20))
         total = total + widths[i] + (i > 1 and 6 or 0)
     end
-    local room = (self.width or 0) - 24
     local scale = (room > 0 and total > room) and (room - 6 * (#buttons - 1)) / (total - 6 * (#buttons - 1)) or 1
+    if self.cols then -- right side of the column
+        x = x + math.max(0, room - total)
+    end
     for i, b in ipairs(buttons) do
         local w = math.max(40, math.floor(widths[i] * scale))
         local btn = UI.Button(self.parent, b[1], w, 22, b[2], b[3])
+        btn:SetWidth(w) -- already enlarged
         btn:SetPoint("TOPLEFT", x, y - 4)
         x = x + w + 6
         self.labels[#self.labels + 1] = { text = b[1], y = -y, header = self.header }
@@ -1103,6 +1566,7 @@ end
 
 -- Free-form block: fn(frame, width) returns its height
 function Layout:Custom(height, fn)
+    self.cols = nil
     local y = self:Take(height)
     local f = CreateFrame("Frame", nil, self.parent)
     f:SetPoint("TOPLEFT", 0, y)
