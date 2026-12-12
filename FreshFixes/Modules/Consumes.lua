@@ -20,7 +20,9 @@ FF.Init("Consumes", function()
         barZoom = 0, barBorderStyle = "solid", barAlpha = 100,
         barTextAnchor = "BOTTOMRIGHT", barTextX = -2, barTextY = 2, barTextSize = 14, barOutline = "outline", barFont = false,
     })
-    db.barOff = db.barOff or {} -- where the bar doesn't show (FF.ShowsHere)
+    -- where the bar doesn't show (FF.ShowsHere); new: party or raid, in
+    -- dungeons and raids only
+    db.barOff = db.barOff or { solo = true, world = true, pvp = true }
     db.specs = db.specs or {} -- [class] = spec key, or "auto" (older: one choice per class)
     -- [character] = spec key, read from the talent tree with the most points
     -- the first time the talents can be read; "auto" = read it again
@@ -250,11 +252,14 @@ FF.Init("Consumes", function()
                 { "weapon", "Lesser Mana Oil" }, S.ap, S.scorpok },
             -- picked when the talents say Survival; keeps the old key so saved edits stay
             { key = "survival", name = "Survival - Weaving", tab = 3, icon = "Ability_Hunter_SwiftStrike",
-                { "flask", "Flask of Natural Aggression", "Flask of Natural Precision" }, S.agi, S.str, S.mageblood, S.spell, S.fire,
-                { "food", "Flank au Poivre", "Swiftstrike Steak", "Poached Sunscale Salmon", "Mightfish Steak" },
+                { "flask", "Flask of Natural Aggression", "Flask of Natural Precision" },
+                { "elixir", "Elixir of the Mongoose", "Elixir of Ferocity" },
+                { "elixir", "Elixir of Greater Strength", "Juju Power", "Elixir of Ferocity" },
+                S.mageblood, S.phalanx,
+                { "food", "Swiftstrike Steak", "Flank au Poivre" },
                 { "weapon", "Elemental Sharpening Stone", "Dense Sharpening Stone" },
-                { "offhand", "Dense Sharpening Stone", "Elemental Sharpening Stone" },
-                S.ap, S.scorpok },
+                { "buff", "Juju Might" }, S.scorpok,
+                { "alcohol", "Gordok Green Grog" } },
             { key = "survivalMelee", name = "Survival - Melee", tab = 3, icon = "Ability_Hunter_SwiftStrike",
                 { "flask", "Flask of Natural Aggression", "Flask of Natural Precision" }, S.agi, S.str, S.mageblood, S.spell, S.fire,
                 { "food", "Flank au Poivre", "Swiftstrike Steak", "Poached Sunscale Salmon", "Mightfish Steak" },
@@ -1540,7 +1545,8 @@ FF.Init("Consumes", function()
     end
 
     -- A small borderless button: an up or down arrow, or an x
-    local function iconButton(parent, kind, tip, onClick)
+    -- rest / hover: colours other than the usual grey / blue (x: red)
+    local function iconButton(parent, kind, tip, onClick, rest, hover)
         local b = CreateFrame("Button", nil, parent)
         b:SetSize(24, 24)
         local paint
@@ -1569,28 +1575,32 @@ FF.Init("Consumes", function()
                 end
             end
         else
-            local tipY = kind == "up" and 2 or -2
-            local arms = {}
-            for k, side in ipairs({ -4, 4 }) do
-                local arm = b:CreateLine(nil, "ARTWORK")
-                arm:SetThickness(1.5)
-                arm:SetStartPoint("CENTER", b, side, -tipY)
-                arm:SetEndPoint("CENTER", b, 0, tipY)
-                arms[k] = arm
+            -- the dropdown's caret texture (smoothly filtered), flipped for
+            -- up: thin drawn lines lost pixels at some row heights
+            local caret = b:CreateTexture(nil, "ARTWORK")
+            caret:SetSize(12, 12)
+            caret:SetPoint("CENTER")
+            caret:SetTexture(FF.MEDIA .. "caret", nil, nil, "TRILINEAR")
+            if caret.SetSnapToPixelGrid then
+                caret:SetSnapToPixelGrid(false)
+                caret:SetTexelSnappingBias(0)
+            end
+            if kind == "up" then
+                caret:SetTexCoord(0, 1, 1, 0)
             end
             paint = function(c)
-                for _, arm in ipairs(arms) do
-                    arm:SetColorTexture(c[1], c[2], c[3], 1)
-                end
+                caret:SetVertexColor(c[1], c[2], c[3])
             end
         end
-        paint(C.muted)
+        rest = rest or C.muted
+        hover = hover or (kind == "x" and C.bad or C.accent)
+        paint(rest)
         b:SetScript("OnEnter", function(self)
-            paint(kind == "x" and C.bad or C.accent)
+            paint(hover)
             FF.Tip(self, tip)
         end)
         b:SetScript("OnLeave", function()
-            paint(C.muted)
+            paint(rest)
             FF.HideTip()
         end)
         b:SetScript("OnClick", onClick)
@@ -1634,6 +1644,9 @@ FF.Init("Consumes", function()
     end
 
     -- Chip widths, and where each one goes inside a row's chip area
+    -- the + may use the spare bit before the arrows, so it doesn't push a
+    -- row to two lines when the items just fit on one
+    local ADD_SLACK = 8
     local function chipLayout(measure, l, room)
         local t = TYPES[l.t]
         local chips = {}
@@ -1646,11 +1659,11 @@ FF.Init("Consumes", function()
             measure:SetText(t.any or "Nothing picked")
             chips[1] = { none = t.any or "Nothing picked", w = math.min(room - 34, math.ceil(measure:GetStringWidth()) + 8) }
         end
-        chips[#chips + 1] = { add = true, w = CHIP_H }
+        chips[#chips + 1] = { add = true, w = CHIP_H - 6 }
         chips.room = room
         local x, y = 0, 0
         for _, c in ipairs(chips) do
-            if x > 0 and x + c.w > room then
+            if x > 0 and x + c.w > room + (c.add and ADD_SLACK or 0) then
                 x, y = 0, y + 1
             end
             c.x, c.y = x, y
@@ -1724,6 +1737,15 @@ FF.Init("Consumes", function()
         lit(rmLine)
         lit(down)
         lit(up)
+        -- only while the row is under the mouse
+        for _, btn in ipairs({ rmLine, down, up }) do
+            btn:SetAlpha(0)
+        end
+        onHover[#onHover + 1] = function(on)
+            for _, btn in ipairs({ rmLine, down, up }) do
+                btn:SetAlpha(on and 1 or 0)
+            end
+        end
 
         local dragChips = {} -- the consumables' chips, for drag and drop
         local startDrag, moving
@@ -1928,8 +1950,8 @@ FF.Init("Consumes", function()
             local function width(o)
                 return o.w
             end
-            local function put(w)
-                if x > 0 and x + w > chips.room then
+            local function put(w, extra)
+                if x > 0 and x + w > chips.room + (extra or 0) then
                     x, y = 0, y + 1
                 end
                 local px, py = x, y
@@ -1941,7 +1963,7 @@ FF.Init("Consumes", function()
                     gx, gy = put(gw)
                 end
                 if seq[n] then
-                    out[seq[n]] = { put(width(seq[n])) }
+                    out[seq[n]] = { put(width(seq[n]), seq[n].add and ADD_SLACK or 0) }
                 end
             end
             return out, gx, gy
@@ -2106,7 +2128,7 @@ FF.Init("Consumes", function()
         for _, p in ipairs(SPECS[myClass] or {}) do
             -- the role only where it tells specs apart (Tank, Healer), not "... DPS"
             local role = p.role and p.role ~= "" and not p.role:find("DPS$") and " - " .. p.role or ""
-            opts[#opts + 1] = { p.key, withIcon(p.icon, p.name .. role .. (userList(p) and " *" or "")) }
+            opts[#opts + 1] = { p.key, withIcon(p.icon, p.name .. role .. (userList(p) and " " .. FF.Hex(C.bad) .. "*|r" or "")) }
         end
         return opts
     end

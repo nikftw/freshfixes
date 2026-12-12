@@ -515,10 +515,9 @@ local function build()
         end
         confirm:Show()
     end
-    local reset = FF.UI.Button(foot, "Reset positions", 120, 24, askReset, "Moves every Fresh Fixes window and display back to its default spot (reloads the UI)")
-    reset:SetPoint("RIGHT", -8, 0)
+    FF.AskFullReset = askReset -- its button is on the Profiles page
     win.reload = FF.UI.Button(foot, "Reload UI to apply", 150, 24, ReloadUI)
-    win.reload:SetPoint("RIGHT", reset, "LEFT", -6, 0)
+    win.reload:SetPoint("RIGHT", -8, 0)
     FF.SetBorder(win.reload, C.warn)
     win.reload:SetShown(needsReload())
 
