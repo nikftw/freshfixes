@@ -223,6 +223,7 @@ FF.catalog = {
     { key = "Waypoints", group = "other", icon = "Interface\\Icons\\Ability_Tracking", default = false, title = "Waypoints", desc = "Built-in in-world waypoint that follows the current RestedXP guide step, plus /ff way." },
     { key = "TimeToKill", group = "raid", icon = "Interface\\Icons\\INV_Misc_PocketWatch_01", default = false, title = "Time to Kill", desc = "Movable estimate of how long the boss or your target has left to live." },
     { key = "Auras", group = "raid", icon = "Interface\\Icons\\Spell_Shadow_AuraOfDarkness", default = true, title = "Aura Tracking", desc = "Flexible raid aura alerts: track any buff or debuff by spell ID, share the set with the raid, import and export." },
+    { key = "ShoutTracker", group = "raid", icon = "Interface\\Icons\\Ability_Warrior_BattleShout", default = false, title = "Battle Shout Tracker", desc = "For Warriors: names of group members missing your Battle Shout (works in combat), plus a reminder before your own shout runs out." },
 }
 FF.modules = {}
 local inits = {} -- [key] = { fn, fn, ... } in file order

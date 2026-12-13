@@ -18,6 +18,7 @@ Group.lua
 WindowOptions.lua
 Options.lua
 Profiles.lua
+FakeFresh.lua
 
 Modules\Nicknames.lua
 Modules\NicknamesFrames.lua
@@ -42,6 +43,7 @@ Modules\Waypoints.lua
 Modules\Guild.lua
 Modules\Marks.lua
 Modules\DebuffTracker.lua
+Modules\ShoutTracker.lua
 Modules\NpcMarks.lua
 Modules\Blessings.lua
 Modules\TimeToKill.lua
