@@ -96,11 +96,13 @@ function FF.BorderChoices()
     local list, seen = {}, {}
     for _, b in ipairs(BORDERS) do
         list[#list + 1] = { b[1], b[2] }
-        seen[b[1]] = true
+        seen[b[1]:lower()], seen[b[2]:lower()] = true, true
     end
     local lsm = sharedMedia()
     for _, name in ipairs(lsm and lsm:List("border") or {}) do
-        if not seen[name] and name ~= "None" and name ~= "Square Full White" then
+        local key = type(name) == "string" and name:lower()
+        if key and not seen[key] and key ~= "none" and key ~= "square full white" then
+            seen[key] = true
             list[#list + 1] = { name, name }
         end
     end
@@ -1207,7 +1209,7 @@ end
 -- Room for one row: its left edge, top and width. Rows that follow each other
 -- are separated by a thin line.
 function Layout:Row(h)
-    local x, w, line = PAD, self.width - 2 * PAD, nil
+    local x, w, line = (self.ox or 0) + PAD, self.width - 2 * PAD, nil
     local cols = self.cols
     local c = cols and cols.i % cols.n or 0
     local y
@@ -1313,39 +1315,93 @@ local function changed(o)
     end
 end
 
+-- drawn as background textures on the page, so text and widgets sit on top
+local function drawCard(p, x, top, w, h)
+    local fill = p:CreateTexture(nil, "BACKGROUND", nil, -8)
+    fill:SetPoint("TOPLEFT", x, -top)
+    fill:SetSize(w, h)
+    fill:SetColorTexture(C.card[1], C.card[2], C.card[3], C.card[4])
+    for _, side in ipairs({ { 0, 0, w, 1 }, { 0, -(h - 1), w, 1 }, { 0, 0, 1, h }, { w - 1, 0, 1, h } }) do
+        local t = p:CreateTexture(nil, "BACKGROUND", nil, -7)
+        t:SetPoint("TOPLEFT", x + side[1], -top + side[2])
+        t:SetSize(side[3], side[4])
+        t:SetColorTexture(C.cardBd[1], C.cardBd[2], C.cardBd[3], 1)
+    end
+end
+
+-- The open card of a pair: kept until both are done, to share one height
+local function holdCard(self)
+    local p = self.pair
+    if self.cardTop then
+        p.cards[#p.cards + 1] = { x = (self.ox or 0) + 6, top = self.cardTop, w = self.width - 12, bottom = self.y, pinned = self.pendingPins }
+        self.cardTop = nil
+    end
+    p.bottom = math.max(p.bottom, self.y)
+    self.cols, self.pendingPins = nil, nil
+end
+
+local function endPair(self)
+    local p = self.pair
+    holdCard(self)
+    self.pair, self.ox, self.width = nil, nil, p.full
+    for _, c in ipairs(p.cards) do
+        drawCard(self.parent, c.x, c.top, c.w, p.bottom - p.top + 5)
+        -- a bottom row (Buttons o.bottom) is centred between the row above it
+        -- and the card's bottom edge
+        for _, b in ipairs(c.pinned or {}) do
+            local room = p.bottom + 5 - b.top
+            b.btn:SetPoint("TOPLEFT", b.x, -(b.top + math.floor((room - 22) / 2)))
+        end
+    end
+    self.y = p.bottom + 14
+end
+
 -- A raised card behind a section: from its header to the next one
 function Layout:CloseCard()
+    if self.pair then
+        return endPair(self)
+    end
     local top = self.cardTop
     if not top then
         return
     end
     self.cardTop = nil
-    local h, w, p = self.y - top + 5, self.width - 12, self.parent
-    -- drawn as background textures on the page, so text and widgets sit on top
-    local fill = p:CreateTexture(nil, "BACKGROUND", nil, -8)
-    fill:SetPoint("TOPLEFT", 6, -top)
-    fill:SetSize(w, h)
-    fill:SetColorTexture(C.card[1], C.card[2], C.card[3], C.card[4])
-    for i, side in ipairs({ { 0, 0, w, 1 }, { 0, -(h - 1), w, 1 }, { 0, 0, 1, h }, { w - 1, 0, 1, h } }) do
-        local t = p:CreateTexture(nil, "BACKGROUND", nil, -7)
-        t:SetPoint("TOPLEFT", 6 + side[1], -top + side[2])
-        t:SetSize(side[3], side[4])
-        t:SetColorTexture(C.cardBd[1], C.cardBd[2], C.cardBd[3], 1)
-    end
+    drawCard(self.parent, 6, top, self.width - 12, self.y - top + 5)
     self.y = self.y + 14
+end
+
+-- Two cards side by side, as tall as the taller one: Half(1) before the left
+-- card's header, Half(2) before the right one's. The next full-width header,
+-- Half() or Half(1) ends the pair.
+function Layout:Half(i)
+    if self.pair and i == 2 then
+        holdCard(self)
+        self.y = self.pair.top
+        self.ox = self.pair.full - self.width
+        return
+    end
+    self:CloseCard()
+    if i == 1 then
+        local full = self.width
+        self.pair = { top = self.y, bottom = self.y, cards = {}, full = full }
+        self.width = math.floor(full / 2) + 2 -- 8 px between the two cards
+        self.ox = 0
+    end
 end
 
 UI.HEADER_H = 36
 -- tip: pops up under the heading when you hover it
 function Layout:Header(text, tipText)
     self.cols = nil
-    self:CloseCard()
+    if not (self.pair and not self.cardTop) then -- the first header of a half keeps the pair
+        self:CloseCard()
+    end
     self.cardTop = self.y
     local y = self:Take(UI.HEADER_H)
     self.header = text
     self.labels[#self.labels + 1] = { text = text, y = -y, isHeader = true }
     local fs = FF.Text(self.parent, "small")
-    fs:SetPoint("TOPLEFT", 14, y - 16)
+    fs:SetPoint("TOPLEFT", (self.ox or 0) + 14, y - 16)
     fs:SetText(text:upper())
     fs:SetTextColor(C.accent[1], C.accent[2], C.accent[3])
     if tipText then
@@ -1372,7 +1428,7 @@ function Layout:HeaderButton(text, fn, tip, o)
     o = o or {}
     local top = self.cardTop or self.y
     local btn = UI.Button(self.parent, text, math.max(80, #text * 7 + 20), 22, fn, tip)
-    btn:SetPoint("TOPRIGHT", self.parent, "TOPLEFT", self.width - PAD, -(top + 9))
+    btn:SetPoint("TOPRIGHT", self.parent, "TOPLEFT", (self.ox or 0) + self.width - PAD, -(top + 9))
     self.labels[#self.labels + 1] = { text = text, y = top, header = self.header }
     return self:Track(btn, o.dep, o.why)
 end
@@ -1380,7 +1436,7 @@ end
 function Layout:Desc(text)
     self.cols = nil
     local fs = FF.Text(self.parent, "small")
-    fs:SetPoint("TOPLEFT", 14, -self.y - 2)
+    fs:SetPoint("TOPLEFT", (self.ox or 0) + 14, -self.y - 2)
     fs:SetWidth(self.width - 28)
     fs:SetJustifyH("LEFT")
     fs:SetTextColor(C.muted[1], C.muted[2], C.muted[3])
@@ -1541,7 +1597,7 @@ function Layout:Buttons(buttons, o)
         x, y, room = self:Row()
         y = y + 2
     else
-        x, y, room = PAD, self:Take(34), (self.width or 0) - 2 * PAD
+        x, y, room = (self.ox or 0) + PAD, self:Take(34), (self.width or 0) - 2 * PAD
     end
     -- a row that would run past the card shrinks its buttons to fit
     local widths, total = {}, 0
@@ -1550,14 +1606,24 @@ function Layout:Buttons(buttons, o)
         total = total + widths[i] + (i > 1 and 6 or 0)
     end
     local scale = (room > 0 and total > room) and (room - 6 * (#buttons - 1)) / (total - 6 * (#buttons - 1)) or 1
-    if self.cols then -- right side of the column
+    if o.center then
+        x = x + math.floor(math.max(0, room - total) / 2)
+    elseif self.cols then -- right side of the column
         x = x + math.max(0, room - total)
+    end
+    local pinned -- o.bottom, in a card of a pair: centred in the room under it
+    if o.bottom and self.pair and self.cardTop then
+        pinned = {}
+        self.pendingPins = pinned
     end
     for i, b in ipairs(buttons) do
         local w = math.max(40, math.floor(widths[i] * scale))
         local btn = UI.Button(self.parent, b[1], w, 22, b[2], b[3])
         btn:SetWidth(w) -- already enlarged
         btn:SetPoint("TOPLEFT", x, y - 4)
+        if pinned then
+            pinned[#pinned + 1] = { btn = btn, x = x, top = -y }
+        end
         x = x + w + 6
         self.labels[#self.labels + 1] = { text = b[1], y = -y, header = self.header }
         self:Track(btn, o.dep, o.why)
@@ -1569,7 +1635,7 @@ function Layout:Custom(height, fn)
     self.cols = nil
     local y = self:Take(height)
     local f = CreateFrame("Frame", nil, self.parent)
-    f:SetPoint("TOPLEFT", 0, y)
+    f:SetPoint("TOPLEFT", self.ox or 0, y)
     f:SetSize(self.width, height)
     fn(f, self.width)
     return f

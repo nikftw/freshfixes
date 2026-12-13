@@ -130,13 +130,24 @@ FF.Init("DebuffTracker", function()
     local db = FF.DB("debufftracker", {
         locked = true,
         showDuration = true,
-        goodTint = true, -- green over a full-strength debuff (off: its own colours)
         iconSize = 26,
         alwaysShow = false, -- off: only in combat with a target
         textSize = 12,
+        grow = "right", -- right, left, down, up or grid
+        spacing = 0, -- px between icons
+        gridCols = 4, -- grid: icons per row
+        gridV = "down", -- grid: new rows go down or up
+        gridH = "right", -- grid: each row fills from the left ("right") or the right ("left")
+        border = 0, -- px round each icon; 0 = none
+        borderStyle = "solid",
     })
     db.show = db.show or {}
     db.custom = db.custom or {} -- { { id = number, show = true }, ... }
+    db.where = db.where or {} -- unticked "Where to show" choices; empty = everywhere
+    if db.goodTint == false then -- the old "Green tint" switch, off: no tint on good ones
+        db.colGood = { r = 0.15, g = 0.9, b = 0.2, a = 0 }
+    end
+    db.goodTint = nil
     for _, slot in ipairs(BUILTIN) do
         if db.show[slot.key] == nil then
             db.show[slot.key] = not OFF_BY_DEFAULT[slot.key]
@@ -144,7 +155,29 @@ FF.Init("DebuffTracker", function()
     end
 
     local ZOOM = 0.1 -- 20% zoom → crop 10% each side
-    local GAP = 0 -- icons touch, like the client's aura container (elementSpacing 0)
+    -- Where icon i of n goes: column and row, and how many of each
+    local function place(i, n)
+        local grow = db.grow
+        if grow == "left" then
+            return n - i, 0, n, 1
+        elseif grow == "down" then
+            return 0, i - 1, 1, n
+        elseif grow == "up" then
+            return 0, n - i, 1, n
+        elseif grow == "grid" then
+            local per = math.max(1, math.min(n, math.floor(tonumber(db.gridCols) or 4)))
+            local rows = math.ceil(n / per)
+            local c, r = (i - 1) % per, math.floor((i - 1) / per)
+            if db.gridH == "left" then
+                c = per - 1 - c
+            end
+            if db.gridV == "up" then
+                r = rows - 1 - r
+            end
+            return c, r, per, rows
+        end
+        return i - 1, 0, n, 1
+    end
     local win, icons, ticker
     local container -- the client's aura container; nil → read auras ourselves (out of combat only)
     local auraSlots = {} -- [auraSlotKey] = slot frame, or false where the client refused one
@@ -356,6 +389,83 @@ FF.Init("DebuffTracker", function()
         return durationFormatter or nil
     end
 
+    -- Border: bw px round each icon, drawn above the client's slot frames
+    local WHITE = "Interface\\Buttons\\WHITE8X8"
+    local function borderSize()
+        return math.max(0, math.min(16, math.floor(tonumber(db.border) or 0)))
+    end
+
+    local function inset(t, bw)
+        t:ClearAllPoints()
+        t:SetPoint("TOPLEFT", bw, -bw)
+        t:SetPoint("BOTTOMRIGHT", -bw, bw)
+    end
+
+    local function applyBorder(b)
+        local bw = borderSize()
+        if bw == 0 then
+            if b.edge then
+                b.edge:Hide()
+            end
+            return
+        end
+        local c = db.borderColor
+        local r, g, bl, a
+        if c then
+            r, g, bl, a = c.r, c.g, c.b, c.a or 1
+        else
+            local d = FF.C.border
+            r, g, bl, a = d[1], d[2], d[3], d[4] or 1
+        end
+        b.edge = b.edge or CreateFrame("Frame", nil, b, "BackdropTemplate")
+        b.edge:SetAllPoints()
+        b.edge:SetFrameLevel((container and container:GetFrameLevel() or b:GetFrameLevel()) + 20)
+        b.edge:SetBackdrop({ edgeFile = FF.BorderPath(db.borderStyle) or WHITE, edgeSize = bw })
+        b.edge:SetBackdropBorderColor(r, g, bl, a)
+        b.edge:Show()
+    end
+
+    -- State colours, picked in the options: missing (grey), weak (red), good (green)
+    local COLORS = {
+        missing = { key = "colMissing", r = 0.55, g = 0.55, b = 0.55, a = 1 },
+        weak = { key = "colWeak", r = 0.9, g = 0.15, b = 0.1, a = 0.3 },
+        good = { key = "colGood", r = 0.15, g = 0.9, b = 0.2, a = 0.35 },
+    }
+    local function col(kind)
+        local d = COLORS[kind]
+        local c = db[d.key]
+        if c then
+            return c.r or d.r, c.g or d.g, c.b or d.b, c.a or d.a
+        end
+        return d.r, d.g, d.b, d.a
+    end
+    local function colSig()
+        local s = ""
+        for _, kind in ipairs({ "missing", "weak", "good" }) do
+            s = s .. ("%.3f,%.3f,%.3f,%.3f;"):format(col(kind))
+        end
+        return s
+    end
+    -- A weak icon is shifted toward its colour: brightest channel 1, none under 0.35
+    local function weakShade()
+        local r, g, b = col("weak")
+        local m = math.max(r, g, b, 0.001)
+        return math.max(0.35, r / m), math.max(0.35, g / m), math.max(0.35, b / m)
+    end
+    local function paintSlot(f)
+        if f.ffGood then
+            f.Icon:SetVertexColor(1, 1, 1, 1)
+            f.tint:SetColorTexture(col("good"))
+        else
+            local r, g, b = weakShade()
+            f.Icon:SetVertexColor(r, g, b, 1)
+            f.tint:SetColorTexture(col("weak"))
+        end
+        if f.ffBar then
+            f.ffBar.tint:SetColorTexture(col("good"))
+        end
+    end
+
     local function ensureWin()
         if win then
             return win
@@ -440,13 +550,7 @@ FF.Init("DebuffTracker", function()
         f.Icon:SetTexCoord(ZOOM, 1 - ZOOM, ZOOM, 1 - ZOOM)
         f.tint = f:CreateTexture(nil, "OVERLAY")
         f.tint:SetAllPoints()
-        f.ffGood = layer.kind == "good" -- its tint follows the green-tint setting
-        if layer.kind == "good" then
-            f.tint:SetColorTexture(0.15, 0.9, 0.2, 0.35)
-        else
-            f.Icon:SetVertexColor(1, 0.35, 0.35, 1)
-            f.tint:SetColorTexture(0.9, 0.15, 0.1, 0.3)
-        end
+        f.ffGood = layer.kind == "good" -- tinted with the Good colour
         pcall(f.SetIcon, f, f.Icon)
         if layer.kind == "stack" then
             -- The client shows this bar only at full stacks: a green copy of the
@@ -460,8 +564,6 @@ FF.Init("DebuffTracker", function()
             bar.icon:SetTexCoord(ZOOM, 1 - ZOOM, ZOOM, 1 - ZOOM)
             bar.tint = bar:CreateTexture(nil, "OVERLAY")
             bar.tint:SetAllPoints()
-            bar.tint:SetColorTexture(0.15, 0.9, 0.2, 0.35)
-            bar.tint:SetShown(db.goodTint and true or false)
             f.ffBar = bar
             bar:Hide()
             pcall(f.SetApplicationBar, f, bar, { minApplications = layer.stacks, maxApplications = layer.stacks })
@@ -480,6 +582,7 @@ FF.Init("DebuffTracker", function()
         local fmt = getDurationFormatter()
         pcall(f.SetDurationText, f, f.Timer, fmt and { textFormatter = fmt } or {})
         pcall(f.EnableMouse, f, false)
+        paintSlot(f)
     end
 
     -- The client slot frame for one layer of a slot; made out of combat only.
@@ -511,7 +614,8 @@ FF.Init("DebuffTracker", function()
 
     -- Fonts and duration visibility of a slot frame; waits for the end of combat.
     local function styleSlot(f, size)
-        local sig = size .. ":" .. durSize() .. ":" .. tostring(db.showDuration) .. ":" .. tostring(db.goodTint)
+        local bw = borderSize()
+        local sig = size .. ":" .. durSize() .. ":" .. tostring(db.showDuration) .. ":" .. ":" .. bw .. ":" .. colSig()
         if styled[f] == sig then
             return
         end
@@ -522,14 +626,14 @@ FF.Init("DebuffTracker", function()
         if pcall(function()
             applyDurFont(f.Count, math.max(8, math.floor(size * 0.38)))
             applyDurFont(f.Timer)
-            f.Timer:SetShown(db.showDuration and true or false)
-            local green = db.goodTint and true or false
-            if f.ffGood then
-                f.tint:SetShown(green)
-            end
+            inset(f.Icon, bw)
+            inset(f.tint, bw)
             if f.ffBar then
-                f.ffBar.tint:SetShown(green)
+                inset(f.ffBar.icon, bw)
+                inset(f.ffBar.tint, bw)
             end
+            f.Timer:SetShown(db.showDuration and true or false)
+            paintSlot(f)
         end) then
             styled[f] = sig
         end
@@ -539,7 +643,8 @@ FF.Init("DebuffTracker", function()
         b.state = nil
         b.tex:SetTexture(iconPath(slot.icon))
         b.tex:SetDesaturated(true)
-        b.tex:SetVertexColor(0.55, 0.55, 0.55, 1)
+        local r, g, bl = col("missing")
+        b.tex:SetVertexColor(r, g, bl, 1)
         b.overlay:Hide()
         b.dur:SetText("")
     end
@@ -551,25 +656,26 @@ FF.Init("DebuffTracker", function()
         b.tex:SetDesaturated(false)
         if st.best then
             b.tex:SetVertexColor(1, 1, 1, 1)
-            b.overlay:SetColorTexture(0.15, 0.9, 0.2, 0.35)
+            b.overlay:SetColorTexture(col("good"))
         else
-            b.tex:SetVertexColor(1, 0.35, 0.35, 1)
-            b.overlay:SetColorTexture(0.9, 0.15, 0.1, 0.3)
+            local r, g, bl = weakShade()
+            b.tex:SetVertexColor(r, g, bl, 1)
+            b.overlay:SetColorTexture(col("weak"))
         end
-        b.overlay:SetShown(not st.best or db.goodTint)
+        b.overlay:Show()
         b.dur:SetText(db.showDuration and durText(st.expires) or "")
     end
 
-    -- Shown in combat with a target unless "Always show" is on; also while
-    -- unlocked or previewing. Alpha, not Hide: the game's aura container
+    -- Shown where "Where to show" allows: in combat with a target, or always with
+    -- "Always show"; also while unlocked or previewing. Alpha, not Hide: the game's aura container
     -- inside this frame can't be shown or hidden in combat.
     local fighting = UnitAffectingCombat("player") and true or false
     local function applyVisibility()
         if not win then
             return
         end
-        local on = db.alwaysShow or not db.locked or M.previewing
-            or (fighting and UnitExists("target"))
+        local on = not db.locked or M.previewing
+            or (FF.ShowsHere(db.where) and (db.alwaysShow or (fighting and UnitExists("target"))))
         win:SetAlpha(on and 1 or 0)
     end
     M.ApplyVisibility = applyVisibility
@@ -598,8 +704,11 @@ FF.Init("DebuffTracker", function()
         local size = db.iconSize or 28
         local n = #slots
         local used, usedAura = {}, {}
+        local gap = math.max(0, math.floor(tonumber(db.spacing) or 0))
+        local step = size + gap
         if n > 0 then
-            win:SetSize(n * size + math.max(0, n - 1) * GAP, size)
+            local _, _, cols, rows = place(1, n)
+            win:SetSize(cols * step - gap, rows * step - gap)
             win:Show()
         else
             win:Hide()
@@ -611,11 +720,15 @@ FF.Init("DebuffTracker", function()
             local b = iconBtn(slot.key)
             used[slot.key] = true
             b:ClearAllPoints()
-            b:SetPoint("TOPLEFT", (i - 1) * (size + GAP), 0)
+            local c, r = place(i, n)
+            b:SetPoint("TOPLEFT", c * step, -r * step)
             b:SetSize(size, size)
             b:Show()
             b.slot = slot
             b.tex:SetTexCoord(ZOOM, 1 - ZOOM, ZOOM, 1 - ZOOM)
+            inset(b.tex, borderSize())
+            inset(b.overlay, borderSize())
+            applyBorder(b)
             applyDurFont(b.dur)
             if container then
                 -- Our own icon only ever says "missing"; a lit client slot covers it.
@@ -713,6 +826,7 @@ FF.Init("DebuffTracker", function()
         end
     end)
     FF.On("FF_ZONE", M.Apply)
+    FF.On("GROUP_ROSTER_UPDATE", applyVisibility)
     FF.On("PLAYER_REGEN_ENABLED", function()
         fighting = false
         applyVisibility()
@@ -829,16 +943,68 @@ FF.Init("DebuffTracker", function()
     end, "lock/unlock the debuff tracker")
 
     FF.Settings("DebuffTracker", function(L)
-        L:Header("Debuff Tracker", "Grey = Missing\nRed = Lower rank / Not max stacks\nGreen = Good")
-        L:Columns(2)
+        local unlock = {
+            "Unlock / lock frame",
+            function()
+                db.locked = not db.locked
+                applyLock()
+                FF.print(db.locked and "Debuff Tracker locked" or "Debuff Tracker unlocked — drag the title")
+            end,
+        }
+        L:Half(1)
+        L:Header("Frame")
+        L:Columns(1)
         L:Toggle("Always show", db, "alwaysShow", {
-            tip = "Off: the icons only show in combat while you have a target (and while the frame is unlocked or previewing).",
+            tip = "Off: the icons only show in combat while you have a target (and while the frame is unlocked or previewing). Either way only where \"Where to show\" allows.",
             onChange = applyVisibility,
         })
+        L:Where("Where to show", db.where, { width = 220, onChange = applyVisibility,
+            tip = "Your group and the place both have to be ticked. Always show and combat only work inside this." })
+        local isGrid = function()
+            return db.grow == "grid", "Pick Grid under Grow first."
+        end
+        L:Select("Grow", db, "grow", {
+            { "right", "Right" }, { "left", "Left" }, { "down", "Down" }, { "up", "Up" }, { "grid", "Grid" },
+        }, { width = 140, onChange = function() M.Refresh() L:Refresh() end,
+            tip = "Which way the icons line up from the first one. Grid wraps them into rows." })
+        L:Slider("Spacing", db, "spacing", 0, 20, 1, {
+            onChange = M.Refresh,
+            fmt = function(v) return v .. " px" end,
+            tip = "Room between the icons. 0 = they touch.",
+        })
+        L:Slider("Icons per row", db, "gridCols", 1, 14, 1, {
+            onChange = M.Refresh,
+            fmt = function(v) return tostring(v) end,
+            dep = isGrid,
+        })
+        L:Select("New rows go", db, "gridV", { { "down", "Down" }, { "up", "Up" } },
+            { width = 140, dep = isGrid, onChange = M.Refresh })
+        L:Select("Rows fill from", db, "gridH", { { "right", "Left" }, { "left", "Right" } },
+            { width = 140, dep = isGrid, onChange = M.Refresh,
+            tip = "Left: each row starts at the left. Right: it starts at the right." })
+
+        L:Columns()
+        L:Buttons({ unlock }, { center = true, bottom = true })
+        L:Half(2)
+        L:Header("Look", "Grey = Missing\nRed = Lower rank / Not max stacks\nGreen = Good")
         L:Slider("Icon size", db, "iconSize", 16, 64, 1, {
             onChange = M.Refresh,
             fmt = function(v) return tostring(v) end,
         })
+        L:Slider("Border size", db, "border", 0, 16, 1, {
+            onChange = function() M.Refresh() L:Refresh() end, -- style and colour wake up past 0
+            fmt = function(v) return v .. " px" end,
+            tip = "How thick the border around each icon is. 0 = no border.",
+        })
+        local hasBorder = function()
+            return borderSize() > 0, "Set Border size above 0 px first."
+        end
+        L:Select("Border style", db, "borderStyle", FF.BorderChoices, { width = 220, dep = hasBorder, onChange = M.Refresh,
+            tip = "Solid is a plain edge. The others are border textures, as in ForeverAuras (which isn't needed). Textured ones look best with a bigger border size." })
+        local BC = FF.C.border
+        L:Color("Border color", db, "borderColor", { r = BC[1], g = BC[2], b = BC[3], a = BC[4] or 1 }, {
+            dep = hasBorder, onChange = M.Refresh, alpha = true, reset = true,
+            tip = "The colour of the border. Textured borders are tinted with it." })
         L:Toggle("Show duration text", db, "showDuration", {
             onChange = function()
                 M.Apply()
@@ -849,22 +1015,17 @@ FF.Init("DebuffTracker", function()
             fmt = function(v) return tostring(v) end,
             dep = function() return db.showDuration end,
         })
-        L:Toggle("Green tint when a debuff is up", db, "goodTint", {
-            tip = "Off: a full-strength debuff shows in its normal icon colours instead of green. Missing ones stay grey, weak ones red.",
-            onChange = function()
-                M.Apply()
-            end,
-        })
-        L:Buttons({
-            {
-                "Unlock / lock frame",
-                function()
-                    db.locked = not db.locked
-                    applyLock()
-                    FF.print(db.locked and "Debuff Tracker locked" or "Debuff Tracker unlocked — drag the title")
-                end,
-            },
-        })
+
+        local function swatch(text, kind, tip, o2)
+            local d = COLORS[kind]
+            o2 = o2 or {}
+            o2.onChange, o2.alpha, o2.reset, o2.tip = M.Apply, kind ~= "missing", true, tip
+            L:Color(text, db, d.key, { r = d.r, g = d.g, b = d.b, a = d.a }, o2)
+        end
+        swatch("Missing", "missing", "Shade of a debuff that isn't on the target. The icon is greyed, then tinted with this.")
+        swatch("Lower rank / Not max stacks", "weak", "Tint over a debuff that is up but weak. Alpha sets how strong the tint is.")
+        swatch("Good", "good", "Tint over a full-strength debuff. Alpha sets how strong the tint is; 0 shows the icon in its own colours.")
+
 
         L:Header("Built-in debuffs")
         L:Columns(2)

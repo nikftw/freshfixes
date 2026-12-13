@@ -519,6 +519,13 @@ local function build()
     win.reload = FF.UI.Button(foot, "Reload UI to apply", 150, 24, ReloadUI)
     win.reload:SetPoint("RIGHT", -8, 0)
     FF.SetBorder(win.reload, C.warn)
+    -- The border pulses slowly: fades between dim and full, 1.2 s each way
+    win.reload:HookScript("OnUpdate", function(self)
+        local a = 0.6 + 0.4 * math.cos(GetTime() * math.pi / 1.2)
+        for _, e in ipairs(self.ffEdges or {}) do
+            e:SetAlpha(a) -- 0.2 to 1
+        end
+    end)
     win.reload:SetShown(needsReload())
 
     win:SetScript("OnShow", function()
