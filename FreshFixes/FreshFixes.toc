@@ -24,6 +24,7 @@ Modules\Nicknames.lua
 Modules\NicknamesFrames.lua
 Modules\Groups.lua
 Modules\Consumes.lua
+Modules\ProtPots.lua
 Modules\Cooldowns.lua
 Modules\Gear.lua
 Modules\QoL.lua

@@ -208,6 +208,7 @@ FF.catalog = {
     { key = "Nicknames", group = "raid", icon = "Interface\\Icons\\INV_Misc_Note_02", default = false, title = "Nicknames", desc = "Guild-shared nicknames, used by raid frames, groups and tooltips." },
     { key = "Groups", group = "raid", icon = "Interface\\Icons\\INV_Misc_GroupNeedMore", default = false, title = "Group Setup", desc = "Import and apply raid group layouts, auto-assist and always-mark players." },
     { key = "Consumes", group = "raid", icon = "Interface\\Icons\\INV_Potion_54", default = true, title = "Consumes", desc = "" },
+    { key = "ProtPots", group = "raid", icon = "Interface\\Icons\\INV_Potion_24", default = true, title = "Protection Potions", desc = "Click-to-use bar of the protection potions you carry, with counts, cooldowns and the shield's absorb left." },
     { key = "Cooldowns", group = "raid", icon = "Interface\\Icons\\Spell_Holy_DivineIntervention", default = true, title = "Raid Cooldowns", desc = "Tracks raid cooldowns from Fresh Fixes and oRA3 users, plus casts seen from everyone else." },
     { key = "QoL", group = "other", icon = "Interface\\Icons\\INV_Misc_Wrench_01", default = true, title = "Quality of Life", desc = "Auto-repair, sell junk, faster loot and other Leatrix-style tweaks." },
     { key = "Map", group = "other", icon = "Interface\\Icons\\INV_Misc_Map_01", default = true, title = "Map", desc = "Unexplored areas, map icons, scale, fade and unlocking the world map." },
