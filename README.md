@@ -31,6 +31,7 @@ Or from this repo: `python tools/sync.py` mirrors into that path. `/ff` opens se
 | **Marker Wheels** | Double-click a mob for a wheel of raid markers, Ctrl+double-click the ground for world markers; keybindings work in combat. `/ff marks` |
 | **Blessings** | PallyPower-compatible blessing assignments and a click-to-buff helper. |
 | **Auto-mark NPCs** | Mark mobs by NPC ID while hovering with a modifier key held. |
+| **Drop Cheapest** | On-screen junk icons with vendor price and free bag slots; click or `/ff drop` to delete (greys first). |
 | **Waypoints** | In-world waypoint for the current RestedXP guide step (`/ff way`). |
 | **Debuff Tracker** | Icons for core raid debuffs on your target: missing, lower rank or full. `/ff debuffs` |
 | **Time to Kill** | Movable estimate of how long the boss or your target has left to live. |
