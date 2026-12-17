@@ -26,8 +26,11 @@ local M = FF.Module("Cooldowns")
 -- element ends it). A totem killed early is only seen for Fresh Fixes users.
 -- Forever limits: during boss encounters addon messages are blocked
 -- (C_ChatInfo.InChatMessagingLockdown), so nobody's reports arrive until the
--- fight ends; our "U" reports are skipped then (they'd arrive stale) and the
--- after-combat "H" sends fresh times. Local casts/totems still update at once.
+-- fight ends; our "U" reports are held and sent with the time left when the
+-- lockdown lifts, and the after-combat "H" (plus a resync every 30 s out of
+-- combat) fixes anything else. Local casts/totems still update at once.
+-- In any combat the client hides other players' casts (secret spell IDs), so
+-- a player without Fresh Fixes who uses a cooldown in combat is never seen.
 -- Not supported: LibOpenRaid (Details!/OmniCD) doesn't load below interface
 -- 100000, so it never runs on Forever; NovaRaidCompanion sends
 -- AceSerializer/LibDeflate blobs. Merfin's raid cooldowns (a paid WeakAura
@@ -437,18 +440,55 @@ FF.Init("Cooldowns", function()
         end
     end
 
-    -- Boss fights block addon messages; a queued "U" would arrive with a stale
-    -- time, so it's skipped and the after-combat "H" carries the change.
+    -- Boss fights block addon messages. A "U" sent then would sit in the queue
+    -- and arrive with a stale time, so it's kept here (ready time and target)
+    -- and sent with the time left once messages flow again.
     local function lockedDown()
         local f = C_ChatInfo.InChatMessagingLockdown
         local v = f and f()
         return not readable(v) or v == true
     end
-    local function sendUse(name, rem, target)
-        if IsInGroup() and not lockedDown() then
-            sentReady[name] = GetTime() + rem
-            FF.Send("D", ("U%s:%d:%s"):format(name, rem, target or ""), "GROUP")
+    local heldUses = {} -- [spell] = { readyAt, target }
+    local flushTimer
+    local function flushUses()
+        flushTimer = nil
+        if not next(heldUses) then
+            return
         end
+        if lockedDown() then
+            flushTimer = C_Timer.NewTimer(2, flushUses)
+            return
+        end
+        local now = GetTime()
+        for name, u in pairs(heldUses) do
+            local rem = math.floor(u[1] - now + 0.5)
+            if rem > 0 and IsInGroup() then
+                sentReady[name] = u[1]
+                FF.Send("D", ("U%s:%d:%s"):format(name, rem, u[2] or ""), "GROUP")
+            end
+        end
+        wipe(heldUses)
+    end
+    local function flushSoon()
+        if next(heldUses) and not flushTimer then
+            flushTimer = C_Timer.NewTimer(1, flushUses)
+        end
+    end
+    FF.On("ENCOUNTER_END", flushSoon)
+    FF.On("PLAYER_REGEN_ENABLED", flushSoon)
+    FF.On("ADDON_RESTRICTION_STATE_CHANGED", flushSoon)
+    local function sendUse(name, rem, target)
+        if not IsInGroup() then
+            return
+        end
+        if lockedDown() then
+            heldUses[name] = { GetTime() + rem, target }
+            flushSoon()
+            return
+        end
+        heldUses[name] = nil
+        sentReady[name] = GetTime() + rem
+        FF.Send("D", ("U%s:%d:%s"):format(name, rem, target or ""), "GROUP")
     end
 
     -- `name` is a totem a shaman (m) just put down: their utility totem of the
@@ -687,6 +727,14 @@ FF.Init("Cooldowns", function()
         end
         M.Refresh()
     end
+    -- Every 30 s out of combat: tell the group about any of my cooldowns whose
+    -- time moved since I last said (a cast the client hid, a report that never
+    -- arrived). Nothing is sent when nothing changed.
+    C_Timer.NewTicker(30, function()
+        if active() and IsInGroup() and not InCombatLockdown() and not lockedDown() then
+            announceHave(true)
+        end
+    end)
     FF.On("FF_READY", function()
         listenCasts()
         -- after a login or reload in a group: list everyone and tell them mine
