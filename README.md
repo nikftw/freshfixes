@@ -16,7 +16,7 @@ Or from this repo: `python tools/sync.py` mirrors into that path. `/ff` opens se
 
 | Module | What it does |
 | --- | --- |
-| **General** | Setting profiles (export/import/share), a "Check raid gear" button (`/ff gear`) that inspects your raid or party for missing enchants and empty slots, guild roster export. |
+| **Profiles** | Setting profiles (export/import/share), a "Check raid gear" button (`/ff gear`) that inspects your raid or party for missing enchants and empty slots, guild roster export. |
 | **Nicknames** | Guild-shared nicknames on raid frames, groups, and tooltips. |
 | **Group Setup** | Import/apply raid layouts, auto-assist, and always-mark players. |
 | **Consumes** | Flask/food/weapon buff check on ready check; reports to the lead. |
@@ -32,6 +32,11 @@ Or from this repo: `python tools/sync.py` mirrors into that path. `/ff` opens se
 | **Blessings** | PallyPower-compatible blessing assignments and a click-to-buff helper. |
 | **Auto-mark NPCs** | Mark mobs by NPC ID while hovering with a modifier key held. |
 | **Waypoints** | In-world waypoint for the current RestedXP guide step (`/ff way`). |
+| **Debuff Tracker** | Icons for core raid debuffs on your target: missing, lower rank or full. `/ff debuffs` |
+| **Time to Kill** | Movable estimate of how long the boss or your target has left to live. |
+| **Aura Tracking** | Raid aura alerts for any buff or debuff by spell ID; share the set with the raid, import and export. `/ff aura` |
+| **Battle Shout Tracker** | For Warriors: who in your group is missing your Battle Shout (works in combat), plus a reminder before your shout runs out. `/ff shout` |
+| **Item Swaps** | Bars for weapon, trinket and boot slots: click to swap in an item from your bags, with rules for automatic trinket swaps. Takes over EasyTrinketBar settings. `/tb` |
 
 ## Commands
 

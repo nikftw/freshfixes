@@ -255,6 +255,11 @@ function FF.ShowsHere(off)
     local group = IsInRaid() and "raid" or IsInGroup() and "party" or "solo"
     local inside, kind = IsInInstance()
     local place = inside and PLACES[kind] or "world"
+    -- A raid group in a dungeon-type instance is raiding there (Upper
+    -- Blackrock Spire reports "party" on Forever), so it counts as a raid instance.
+    if place == "dungeon" and group == "raid" then
+        place = "raidzone"
+    end
     return not (off[group] or off[place])
 end
 
