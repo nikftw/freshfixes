@@ -380,6 +380,9 @@ local function buildPanel()
         if FF.core.pos then
             FF.core.pos[h.id] = nil
         end
+        if f.ffSavePos then
+            f:ffSavePos()
+        end
         h.anchor = nil
         sync(h)
         refreshPanel()
