@@ -38,6 +38,7 @@ Or from this repo: `python tools/sync.py` mirrors into that path. `/ff` opens se
 | **Time to Kill** | Movable estimate of how long the boss or your target has left to live. |
 | **Aura Tracking** | Raid aura alerts for any buff or debuff by spell ID; share the set with the raid, import and export. `/ff aura` |
 | **Battle Shout Tracker** | For Warriors: who in your group is missing your Battle Shout (works in combat), plus a reminder before your shout runs out. `/ff shout` |
+| **Buff Reminders** | Righteous Fury (tanking paladins), Battle Shout (warriors) and Thorns (druids): a glowing icon when yours is missing or running out; click to cast. |
 | **Item Swaps** | Bars for weapon, trinket and boot slots: click to swap in an item from your bags, with rules for automatic trinket swaps. Takes over EasyTrinketBar settings. `/tb` |
 
 ## Commands

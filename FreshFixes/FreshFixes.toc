@@ -46,6 +46,7 @@ Modules\DropCheapest.lua
 Modules\Marks.lua
 Modules\DebuffTracker.lua
 Modules\ShoutTracker.lua
+Modules\BuffReminders.lua
 Modules\NpcMarks.lua
 Modules\Blessings.lua
 Modules\TimeToKill.lua

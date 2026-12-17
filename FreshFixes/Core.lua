@@ -225,7 +225,8 @@ FF.catalog = {
     { key = "Waypoints", group = "other", icon = "Interface\\Icons\\Ability_Tracking", default = false, title = "Waypoints", desc = "Built-in in-world waypoint that follows the current RestedXP guide step, plus /ff way." },
     { key = "TimeToKill", group = "raid", icon = "Interface\\Icons\\INV_Misc_PocketWatch_01", default = false, title = "Time to Kill", desc = "Movable estimate of how long the boss or your target has left to live." },
     { key = "Auras", group = "raid", icon = "Interface\\Icons\\Spell_Shadow_AuraOfDarkness", default = true, title = "Aura Tracking", desc = "Flexible raid aura alerts: track any buff or debuff by spell ID, share the set with the raid, import and export." },
-    { key = "ShoutTracker", group = "raid", icon = "Interface\\Icons\\Ability_Warrior_BattleShout", default = false, title = "Battle Shout Tracker", desc = "For Warriors: names of group members missing your Battle Shout (works in combat), plus a reminder before your own shout runs out." },
+    { key = "BuffReminders", group = "raid", icon = "Interface\\Icons\\Spell_Holy_SealOfFury", default = true, title = "Buff Reminders", desc = "Reminds tanking paladins about Righteous Fury, warriors about Battle Shout and druids about Thorns: a glowing icon you click to cast." },
+    { key = "ShoutTracker", group = "raid", icon = "Interface\\Icons\\Ability_Warrior_BattleShout", default = true, title = "Battle Shout Tracker", desc = "For Warriors: names of group members missing your Battle Shout (works in combat), plus a reminder before your own shout runs out." },
     { key = "ItemSwaps", group = "raid", icon = "Interface\\AddOns\\FreshFixes\\Media\\ItemSwaps", default = false, title = "Item Swaps", desc = "Bars for your weapon, trinket and boot slots: click a slot to swap in an item from your bags, with rules for automatic swaps." },
 }
 FF.modules = {}
