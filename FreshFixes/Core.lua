@@ -204,7 +204,7 @@ end
 -- disabled module creates no frames, events, tables or saved data.
 ---------------------------------------------------------------------------
 FF.catalog = {
-    { key = "Profiles", icon = "Interface\\Icons\\INV_Misc_Gear_01", default = true, core = true, title = "Profiles", desc = "Setting profiles, raid gear check and guild roster export." },
+    { key = "Profiles", icon = "Interface\\Icons\\INV_Misc_Gear_01", default = true, core = true, title = "General", desc = "Setting profiles, raid gear check and guild roster export." },
     { key = "Nicknames", group = "raid", icon = "Interface\\Icons\\INV_Misc_Note_02", default = false, title = "Nicknames", desc = "Guild-shared nicknames, used by raid frames, groups and tooltips." },
     { key = "Groups", group = "raid", icon = "Interface\\Icons\\INV_Misc_GroupNeedMore", default = false, title = "Group Setup", desc = "Import and apply raid group layouts, auto-assist and always-mark players." },
     { key = "Consumes", group = "raid", icon = "Interface\\Icons\\INV_Potion_54", default = true, title = "Consumes", desc = "" },

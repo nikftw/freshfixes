@@ -17,7 +17,7 @@ end
 
 local NAV_W, WIN_W, WIN_H = 242, 1080, 830
 
--- The sidebar's groups, each under a thin line; modules without one come first
+-- The sidebar's order: modules without a group (General) first, then these
 local GROUPS = { "raid", "other" }
 
 local function entries()
@@ -377,7 +377,7 @@ local function build()
     navScroll:SetPoint("TOPLEFT", 0, -44)
     navScroll:SetPoint("BOTTOMRIGHT")
     win.navRows = {}
-    local ROW_H, LINE_H = 32, 17
+    local ROW_H = 32
     for _, e in ipairs(entries()) do
         local row = CreateFrame("Button", nil, navScroll.child)
         row:SetHeight(ROW_H)
@@ -395,13 +395,7 @@ local function build()
         row.icon:SetTexture(e.icon or 134400)
         row.icon:SetTexCoord(0.08, 0.92, 0.08, 0.92)
         row.text = FF.Text(row)
-        if e.group then
-            row.text:SetPoint("LEFT", row.icon, "RIGHT", 8, 0)
-        else -- Profiles isn't a module: a button above the list
-            FF.Skin(row, "row")
-            row.icon:Hide()
-            row.text:SetPoint("CENTER")
-        end
+        row.text:SetPoint("LEFT", row.icon, "RIGHT", 8, 0)
         row.text:SetText(e.title)
         function row:Dim()
             local on = FF.IsEnabled(e.key)
@@ -426,41 +420,31 @@ local function build()
             end
             showPage(e.key)
         end)
-        -- the open page is blue: filled for the button, tinted for a module
+        -- the open page is tinted blue
         function row:Paint(hover)
             local on, a, p = selected == self.key, C.accent, C.panel
-            if self.group then
-                self.sel:SetShown(on)
-                FF.SetBg(self, on and { p[1] + (a[1] - p[1]) * 0.3, p[2] + (a[2] - p[2]) * 0.3, p[3] + (a[3] - p[3]) * 0.3, 1 }
-                    or hover and C.row or p)
-            else
-                FF.SetBg(self, on and { a[1] * 0.6, a[2] * 0.6, a[3] * 0.6, 1 } or hover and C.hover or C.row)
-                FF.SetBorder(self, (on or hover) and a or C.border)
-            end
+            self.sel:SetShown(on)
+            FF.SetBg(self, on and { p[1] + (a[1] - p[1]) * 0.3, p[2] + (a[2] - p[2]) * 0.3, p[3] + (a[3] - p[3]) * 0.3, 1 }
+                or hover and C.row or p)
         end
         row:SetScript("OnEnter", function(self) self:Paint(true) end)
         row:SetScript("OnLeave", function(self) self:Paint() end)
         win.navRows[#win.navRows + 1] = row
     end
 
+    -- one list, no breaks: General first, then the raid modules, then the rest
     local y = 0
     local function place(group)
         for _, row in ipairs(win.navRows) do
             if row.group == group then
-                row:SetPoint("TOPLEFT", group and 0 or 8, -y)
-                row:SetPoint("TOPRIGHT", group and -1 or -9, -y)
+                row:SetPoint("TOPLEFT", 0, -y)
+                row:SetPoint("TOPRIGHT", -1, -y)
                 y = y + ROW_H
             end
         end
     end
     place(nil)
     for _, group in ipairs(GROUPS) do
-        local line = navScroll.child:CreateTexture(nil, "ARTWORK")
-        line:SetHeight(1)
-        line:SetPoint("TOPLEFT", 10, -y - 8)
-        line:SetPoint("TOPRIGHT", -11, -y - 8)
-        line:SetColorTexture(C.border[1], C.border[2], C.border[3], 1)
-        y = y + LINE_H
         place(group)
     end
     navScroll.child:SetHeight(y)

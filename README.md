@@ -16,7 +16,7 @@ Or from this repo: `python tools/sync.py` mirrors into that path. `/ff` opens se
 
 | Module | What it does |
 | --- | --- |
-| **Profiles** | Setting profiles (export/import/share), a "Check raid gear" button (`/ff gear`) that inspects your raid or party for missing enchants and empty slots, guild roster export. |
+| **General** | Setting profiles (export/import/share), a "Check raid gear" button (`/ff gear`) that inspects your raid or party for missing enchants and empty slots, guild roster export. |
 | **Nicknames** | Guild-shared nicknames on raid frames, groups, and tooltips. |
 | **Group Setup** | Import/apply raid layouts, auto-assist, and always-mark players. |
 | **Consumes** | Flask/food/weapon buff check on ready check; reports to the lead. |
