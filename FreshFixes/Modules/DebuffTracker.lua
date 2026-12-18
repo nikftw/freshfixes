@@ -30,18 +30,13 @@ FF.Init("DebuffTracker", function()
             },
         },
         {
-            key = "ff", label = "Faerie Fire",
+            -- one armor slot on Forever: Faerie Fire and Curse of Recklessness
+            -- are the same effect. (Forever has no Faerie Fire (Feral) spell.)
+            key = "ff", label = "Faerie Fire / Recklessness",
             icon = "Interface\\Icons\\Spell_Nature_FaerieFire",
             families = {
                 { ids = { 9907, 9749, 778, 770 } }, -- Faerie Fire
-                { ids = { 17392, 17391, 17390, 16857 } }, -- Faerie Fire (Feral)
-            },
-        },
-        {
-            key = "cor", label = "Curse of Recklessness",
-            icon = "Interface\\Icons\\Spell_Shadow_UnholyStrength",
-            families = {
-                { ids = { 11717, 7659, 7658, 704 } },
+                { ids = { 11717, 7659, 7658, 704 } }, -- Curse of Recklessness
             },
         },
         {
