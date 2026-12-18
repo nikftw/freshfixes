@@ -146,7 +146,10 @@ FF.Init("BuffReminders", function()
                 due = b.class == myClass or not buttons.anyMine
             elseif db[b.key] and b.class == myClass and here and not UnitIsDeadOrGhost("player") and b.want() then
                 left = timeLeft(spellName)
-                due = left ~= nil and left <= (db.warnSeconds or 60)
+                -- the Battle Shout Tracker already warns before your shout runs out:
+                -- with it on, only a missing shout is shown here
+                local warn = (b.key == "shout" and FF.IsEnabled("ShoutTracker")) and 0 or (db.warnSeconds or 60)
+                due = left ~= nil and left <= warn
             end
             if due then
                 n = n + 1

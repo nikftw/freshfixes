@@ -14,7 +14,6 @@ FF.Init("Consumes", function()
         bar = true,
         barTips = false,
         minMinutes = 5, minDurability = 30,
-        raidWarning = false, sound = false, soundKit = "RAID_WARNING",
         barSize = 36, barSeconds = 30, barLabel = false,
         barSpacing = 0, barActive = "hide", barMode = "always", barBorder = 0, barLocked = true,
         barZoom = 0, barBorderStyle = "solid", barAlpha = 100,
@@ -22,7 +21,18 @@ FF.Init("Consumes", function()
     })
     -- where the bar doesn't show (FF.ShowsHere); new: party or raid, in
     -- dungeons and raids only
-    db.barOff = db.barOff or { solo = true, world = true, pvp = true }
+    db.barOff = db.barOff or { world = true, pvp = true }
+    -- The bar now always shows out of combat (no "after a check" mode), its
+    -- Where to show is places only, and checks no longer alert (once)
+    if not db.barPlaces then
+        db.barPlaces = true
+        db.barMode = "always"
+        db.barOff.solo, db.barOff.party, db.barOff.raid = nil, nil, nil
+        if db.barOff.dungeon or db.barOff.raidzone then
+            db.barOff.dungeon, db.barOff.raidzone = true, true
+        end
+        db.raidWarning, db.sound = nil, nil
+    end
     db.specs = db.specs or {} -- [class] = spec key, or "auto" (older: one choice per class)
     -- [character] = spec key, read from the talent tree with the most points
     -- the first time the talents can be read; "auto" = read it again
@@ -948,57 +958,7 @@ FF.Init("Consumes", function()
             b.tick:SetSize(size * 0.6, size * 0.6)
             b:ClearAllPoints()
             b:SetPoint("LEFT", (i - 1) * (size + gap), 0)
-            -- border: bw px round the icon, plain colour or a border texture
-            local bw = db.barBorder
-            local bc = db.barBorderColor
-            bc = bc and { bc.r, bc.g, bc.b, bc.a or 1 } or FF.C.border
-            for _, e in ipairs(b.ffEdges or {}) do
-                e:Hide()
-            end
-            local file = bw > 0 and FF.BorderPath(db.barBorderStyle)
-            FF.SetBg(b, bw > 0 and not file and bc or { 0, 0, 0, 0 })
-            if file then
-                b.edge = b.edge or CreateFrame("Frame", nil, b, "BackdropTemplate")
-                b.edge:SetAllPoints()
-                b.edge:SetFrameLevel(b:GetFrameLevel() + 2)
-                b.edge:SetBackdrop({ edgeFile = file, edgeSize = bw })
-                b.edge:SetBackdropBorderColor(bc[1], bc[2], bc[3], bc[4] or 1)
-                b.edge:Show()
-            elseif b.edge then
-                b.edge:Hide()
-            end
-            b.tex:ClearAllPoints()
-            b.tex:SetPoint("TOPLEFT", bw, -bw)
-            b.tex:SetPoint("BOTTOMRIGHT", -bw, bw)
-            local crop = 0.08 + (db.barZoom or 0) / 100 * 0.42 -- 0.08 hides the game's own frame
-            b.tex:SetTexCoord(crop, 1 - crop, crop, 1 - crop)
-            -- the count
-            local ol = db.barOutline
-            b.count:ClearAllPoints()
-            b.count:SetPoint(db.barTextAnchor, db.barTextX, db.barTextY)
-            local plain = (ol == "thick" or ol == "thickslug") and "THICKOUTLINE"
-                or (ol == "outline" or ol == "slug") and "OUTLINE" or ""
-            local flags = plain
-            if ol == "slug" or ol == "thickslug" then -- smooth outline
-                flags = plain .. ", SLUG"
-                local E = EllesmereUI
-                if E and type(E.SlugFlag) == "function" then
-                    local found, flag = pcall(E.SlugFlag, flags)
-                    flags = found and type(flag) == "string" and flag or flags
-                end
-            end
-            local path = FF.FontPath(db.barFont)
-            local ok, set = pcall(b.count.SetFont, b.count, path, db.barTextSize, flags)
-            if not ok or set == false then -- no slug here: the plain outline
-                ok, set = pcall(b.count.SetFont, b.count, path, db.barTextSize, plain)
-            end
-            if not ok or set == false then -- a font that's gone: FF's own
-                b.count:SetFont(FF.FONT, db.barTextSize, plain)
-            end
-            local tc = db.barTextColor or { r = 1, g = 1, b = 1, a = 1 }
-            b.count:SetTextColor(tc.r, tc.g, tc.b, tc.a or 1)
-            b.count:SetShadowColor(0, 0, 0, 1)
-            b.count:SetShadowOffset(ol == "shadow" and 1 or 0, ol == "shadow" and -1 or 0)
+            FF.StyleBarButton(b, db, "bar")
         end
         local unlocked = not db.barLocked
         local shown = math.max(n, unlocked and 4 or 0) -- unlocked and empty: room to grab
@@ -1019,14 +979,6 @@ FF.Init("Consumes", function()
             return
         end
         local list = problems(states, missingBuffs, low)
-        if #list > 0 and not silent then
-            if db.raidWarning then
-                FF.Alert("Missing: " .. table.concat(list, ", "))
-            end
-            if db.sound then
-                FF.PlaySound(db.soundKit)
-            end
-        end
         showBar(states)
         return has, expiring, list
     end
@@ -1361,12 +1313,6 @@ FF.Init("Consumes", function()
                     FF.print("Can't preview the consumables bar in combat")
                 else
                     showBar(pv.states)
-                end
-            end
-            if db.raidWarning then
-                local list = problems(pv.states, { "Mark of the Wild" }, math.max(1, db.minDurability - 7), true)
-                if #list > 0 then
-                    FF.Alert("Missing: " .. table.concat(list, ", "))
                 end
             end
             if not win then
@@ -2234,40 +2180,20 @@ FF.Init("Consumes", function()
         local function px(v) return v .. " px" end
         local W = 176 -- slider plus its number = as wide as a dropdown
 
-        L:Header("Visibility")
-        L:Where("Where to show the bar", db.barOff, { width = 220, dep = onBar, onChange = function() M.WhereChanged() end,
-            tip = "Tick where the bar may show. Your group and the place both have to be ticked: with only Party and Dungeons ticked, it shows when you are in a party inside a dungeon." })
-
-        L:Header("What a check reports")
-        L:HeaderButton("Check now", function() FF.Run("cons") end,
-            "A check runs when someone clicks Raid check (or Check now): every line of your list, plus a healthstone when a warlock is in the group, missing raid buffs someone in the group can cast (Intellect, Stamina, Mark of the Wild, Battle Shout) and durability.")
-        L:Slider("Buff counts as expiring under", db, "minMinutes", 0, 30, 1, { width = W, fmt = function(v) return v .. " min" end,
-            tip = "A buff with less time left than this is reported as about to run out, so you can refresh it in time." })
-        L:Slider("Low durability below", db, "minDurability", 5, 90, 5, { width = W, fmt = function(v) return v .. "%" end,
-            tip = "Your gear is reported as needing repair when its durability is below this." })
-
-        L:Header("Alerts")
-        L:Toggle("Raid warning text", db, "raidWarning", {
-            tip = "Shows what you are missing as big text on your screen when a check finds something." })
-        L:Toggle("Sound", db, "sound", { tip = "Plays a sound when a check finds something missing." })
-        L:Select("Sound to play", db, "soundKit", FF.SoundChoices, { width = 220, dep = function() return db.sound end,
-            tip = "Which sound to play. Picking one plays it.",
-            onChange = function() FF.PlaySound(db.soundKit) end })
-
         L:Header("Click-to-use bar")
         L:HeaderButton("Unlock / lock bar", function() M.ToggleBarLock() end,
             "Shows the bar so you can drag it where you want it. Its buttons can't be used while unlocked.", { dep = onBar })
         L:Toggle("Show the consumables bar", db, "bar", { onChange = relisten,
             tip = "A bar with a button for each consumable on your list that you carry. Click one to use it." })
-        L:Select("Show the bar", db, "barMode", { { "check", "After a check" }, { "always", "Always (out of combat)" } },
-            { width = 220, dep = onBar, onChange = relisten,
-            tip = "After a check: the bar pops up when a check runs, then hides again. Always: it stays up whenever you are out of combat." })
-        L:Slider("Hide after", db, "barSeconds", 5, 120, 5, { width = W, dep = function() return db.bar and db.barMode == "check" end,
-            tip = "How long the bar stays up after a check. Only used when the bar shows after a check.",
-            fmt = function(v) return v .. " s" end })
+        L:Where("Show the bar", db.barOff, { width = 220, dep = onBar, sections = FF.WHERE_PLACES,
+            onChange = function() M.WhereChanged() end,
+            tip = "Where the bar shows, out of combat." })
         L:Select("Buffs already up", db, "barActive", { { "hide", "Hide their button" }, { "grey", "Grey out with a tick" } },
             { width = 220, dep = onBar, onChange = redraw,
-            tip = "What happens to the button of a buff you already have. It comes back when the buff is about to run out (see 'counts as expiring')." })
+            tip = "What happens to the button of a buff you already have. It comes back when the buff is about to run out." })
+        L:Slider("Buff is running out under", db, "minMinutes", 0, 30, 1, { width = W, dep = onBar, onChange = redraw,
+            fmt = function(v) return v .. " min" end,
+            tip = "A buff with less time left than this gets its button back, so you can refresh it in time." })
 
         L:Header("Icon")
         L:Slider("Icon size", db, "barSize", 20, 64, 2, { width = W, dep = onBar, onChange = redraw, fmt = px,

@@ -11,7 +11,13 @@ FF.Init("DropCheapest", function()
         skipBound = true,
         showCount = 4,
         hideBackground = false,
-    })
+    })    -- The page's "Show the drop window" switch is gone (the module switch does
+    -- it): the window is on (once); /ff drop hide still hides it
+    if not db.buttonSeed then
+        db.buttonSeed = true
+        db.button = true
+    end
+
 
     local ICON = 28
     local GAP = 2
@@ -435,7 +441,6 @@ FF.Init("DropCheapest", function()
     FF.Settings("DropCheapest", function(L)
         L:Header("Drop cheapest item")
         L:Desc("Shows free bag slots and the cheapest junk icons with vendor sell price. Left-click an icon to delete. Quest items, ammo and special bags (quiver, soul bag...) are never touched; anything above grey or with no vendor price asks first. Shift-drag to move.")
-        L:Toggle("Show the drop window", db, "button", { onChange = M.Apply })
         L:Toggle("Hide window background", db, "hideBackground", {
             onChange = function()
                 if win then

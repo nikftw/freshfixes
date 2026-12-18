@@ -796,9 +796,9 @@ FF.Init("CoTank", function()
         local tg = function() return db.showTarget end
         L:Toggle("Raid icon", db, "targetIcon", { dep = tg, indent = 12, onChange = refresh })
         L:Toggle("Name", db, "targetName", { dep = tg, indent = 12, onChange = refresh })
-        L:Toggle("Health percent", db, "targetHP", { dep = tg, indent = 12, onChange = refresh })
+        L:Toggle("Target's health percent", db, "targetHP", { dep = tg, indent = 12, onChange = refresh })
         L:Slider("Target text size", db, "targetSize", 8, 24, 1, { dep = tg, indent = 12, onChange = refresh })
-        L:Toggle("Health percent", db, "showPct", { onChange = refresh })
+        L:Toggle("Tank's health percent", db, "showPct", { onChange = refresh })
         L:Toggle("Resource bar", db, "showPower", { onChange = assign, tip = "Mana, rage or energy under the health bar" })
         L:Slider("Resource bar height", db, "powerHeight", 2, 12, 1, { dep = function() return db.showPower end, onChange = refresh, indent = 12 })
         L:Select("Health colour", db, "colorBy", { { "class", "Class colour" }, { "health", "By HP value" }, { "custom", "Single colour" } },

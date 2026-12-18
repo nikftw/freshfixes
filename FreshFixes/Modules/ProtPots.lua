@@ -11,11 +11,18 @@ local M = FF.Module("ProtPots")
 FF.Init("ProtPots", function()
     local readable = FF.readable
     local db = FF.DB("protpots", {
-        locked = true, size = 36, spacing = 2, grow = "RIGHT", alpha = 100,
+        locked = true, size = 36, spacing = 2, grow = "RIGHT", alpha = 100, tips = true,
         hideMissing = true, showCount = true, showAbsorb = true, colorSchool = true,
+        -- icon and count text, the same options as the Consumes bar (FF.StyleBarButton)
+        barBorder = 0, barBorderStyle = "solid", barZoom = 0, barOutline = "outline", barFont = false,
+        barTextSize = 14, barTextAnchor = "BOTTOMRIGHT", barTextX = -2, barTextY = 2, absorbSize = 12,
     })
-    -- where the bar doesn't show (FF.ShowsHere); new: raid instances only
-    db.where = db.where or { solo = true, party = true, world = true, dungeon = true, pvp = true }
+    -- where the bar doesn't show (FF.ShowsHere, places only); new: dungeons and raids
+    db.where = db.where or { world = true, pvp = true }
+    if not db.wherePlaces then -- the first version also had group choices
+        db.wherePlaces = true
+        db.where = { world = true, pvp = true }
+    end
 
     -- { itemID, name, school, on by default }
     local POTS = {
@@ -87,6 +94,9 @@ FF.Init("ProtPots", function()
         b.glow:SetTexCoord(0.2, 0.8, 0.2, 0.8)
         b.glow:Hide()
         b:SetScript("OnEnter", function(self)
+            if not db.tips then
+                return
+            end
             GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
             GameTooltip:SetItemByID(self.itemID)
             GameTooltip:AddLine(preview and "Preview - clicking does nothing"
@@ -135,6 +145,7 @@ FF.Init("ProtPots", function()
                 b.glow:SetVertexColor(c[1], c[2], c[3], 1)
                 b.glow:SetShown(up)
                 if up and db.showAbsorb and points ~= nil then
+                    b.absorb:SetFont(FF.FontPath(db.barFont), db.absorbSize, "OUTLINE")
                     b.absorb:SetText(points) -- may be secret: SetText takes it
                     if db.colorSchool then
                         b.absorb:SetTextColor(c[1], c[2], c[3])
@@ -197,6 +208,7 @@ FF.Init("ProtPots", function()
                 b.tex:SetTexture(C_Item.GetItemIconByID(id) or 134400)
                 b:SetSize(size, size)
                 b:SetAlpha((db.alpha or 100) / 100)
+                FF.StyleBarButton(b, db, "bar")
                 b:ClearAllPoints()
                 local o = (n - 1) * (size + gap)
                 local g = db.grow
@@ -271,29 +283,69 @@ FF.Init("ProtPots", function()
     end, "unlock / lock the Protection Potions bar")
 
     FF.Settings("ProtPots", function(L)
+        L:Roomy()
         local redraw = function() layout() end
-        L:Header("Protection Potions bar")
-        L:Desc("A button for each protection potion you carry: click to drink (works in combat). While a shield is up the button glows in its school's colour and shows the absorb left when the game lets add-ons read it.")
-        L:Buttons({ { "Unlock / lock", function() db.locked = not db.locked; layout() end,
-            "Shows the bar so you can drag it where you want it. Its buttons can't be used while unlocked." } })
-        L:Where("Where to show", db.where, { width = 220, onChange = redraw,
-            tip = "Tick where the bar may show. Your group and the place both have to be ticked." })
+        local function px(v) return v .. " px" end
+        local W = 176 -- slider plus its number = as wide as a dropdown
+
+        L:Header("Click-to-use bar")
+        L:HeaderButton("Unlock / lock bar", function()
+            db.locked = not db.locked
+            layout()
+        end, "Shows the bar so you can drag it where you want it. Its buttons can't be used while unlocked.")
+        L:Where("Show the bar", db.where, { width = 220, sections = FF.WHERE_PLACES, onChange = redraw,
+            tip = "Where the bar shows." })
+        L:Toggle("Hide potions you don't carry", db, "hideMissing", { onChange = redraw })
+        L:Select("Grow", db, "grow", { { "RIGHT", "Right" }, { "LEFT", "Left" }, { "DOWN", "Down" }, { "UP", "Up" } },
+            { width = 220, onChange = redraw, tip = "Which way the buttons line up from the first one." })
 
         L:Header("Potions")
         for _, p in ipairs(POTS) do
             L:Toggle(p[2], db.items, p[1], { onChange = redraw })
         end
 
-        L:Header("Look")
-        L:Toggle("Hide potions you don't carry", db, "hideMissing", { onChange = redraw })
+        L:Header("Icon")
+        L:Slider("Icon size", db, "size", 20, 64, 2, { width = W, onChange = redraw, fmt = px,
+            tip = "How big each button on the bar is." })
+        L:Slider("Icon spacing", db, "spacing", 0, 12, 1, { width = W, onChange = redraw, fmt = px,
+            tip = "The gap between the buttons." })
+        L:Slider("Alpha", db, "alpha", 10, 100, 5, { width = W, onChange = redraw,
+            fmt = function(v) return v .. "%" end, tip = "How see-through the buttons are. 100% = solid." })
+        L:Slider("Zoom", db, "barZoom", 0, 50, 5, { width = W, onChange = redraw,
+            fmt = function(v) return v .. "%" end, tip = "Zooms into the icon picture, cutting off its edges." })
+        L:Slider("Border size", db, "barBorder", 0, 16, 1, { width = W, fmt = px,
+            onChange = function() redraw() L:Refresh() end,
+            tip = "How thick the border around each button is. 0 = no border." })
+        local hasBorder = function() return db.barBorder > 0, "Set Border size above 0 px first." end
+        L:Select("Border style", db, "barBorderStyle", FF.BorderChoices, { width = 220, dep = hasBorder, onChange = redraw })
+        local B = FF.C.border
+        L:Color("Border color", db, "barBorderColor", { r = B[1], g = B[2], b = B[3], a = B[4] or 1 },
+            { dep = hasBorder, onChange = redraw, alpha = true, reset = true })
+        L:Toggle("Show tooltips on the bar", db, "tips", { tip = "Hovering a button shows the potion and how many you carry" })
+
+        L:Header("Text")
         L:Toggle("Show how many you carry", db, "showCount", { onChange = redraw })
+        local onCount = function() return db.showCount end
+        L:Select("Font", db, "barFont", FF.FontChoices, { width = 220, onChange = redraw })
+        L:Select("Outline", db, "barOutline", { { "outline", "Outline" }, { "slug", "Outline (Slug)" }, { "thick", "Thick outline" },
+            { "thickslug", "Thick outline (Slug)" }, { "shadow", "Shadow" }, { "none", "None" } },
+            { width = 220, dep = onCount, onChange = redraw })
+        L:Color("Text color", db, "barTextColor", { r = 1, g = 1, b = 1, a = 1 },
+            { dep = onCount, onChange = redraw, alpha = true, reset = true })
+        L:Slider("Font size", db, "barTextSize", 8, 24, 1, { width = W, dep = onCount, onChange = redraw, fmt = px })
+        L:Select("Anchor", db, "barTextAnchor", {
+            { "TOPLEFT", "Top left" }, { "TOP", "Top" }, { "TOPRIGHT", "Top right" },
+            { "LEFT", "Left" }, { "CENTER", "Center" }, { "RIGHT", "Right" },
+            { "BOTTOMLEFT", "Bottom left" }, { "BOTTOM", "Bottom" }, { "BOTTOMRIGHT", "Bottom right" },
+        }, { width = 220, dep = onCount, onChange = redraw, tip = "Where on the icon the count sits." })
+        L:Slider("X offset", db, "barTextX", -20, 20, 1, { width = W, dep = onCount, onChange = redraw, fmt = px })
+        L:Slider("Y offset", db, "barTextY", -20, 20, 1, { width = W, dep = onCount, onChange = redraw, fmt = px })
+
+        L:Header("Shield")
+        L:Desc("While a potion's shield is up its button glows in the school's colour. The absorb left shows under it when the game lets add-ons read it (in combat it may not).")
         L:Toggle("Show the absorb left", db, "showAbsorb", { onChange = redraw })
-        L:Toggle("Colour the absorb by school", db, "colorSchool", { onChange = redraw,
-            dep = function() return db.showAbsorb end })
-        L:Slider("Button size", db, "size", 20, 64, 1, { onChange = redraw })
-        L:Slider("Spacing", db, "spacing", 0, 20, 1, { onChange = redraw })
-        L:Slider("Opacity", db, "alpha", 10, 100, 5, { onChange = redraw })
-        L:Select("Grow", db, "grow", { { "RIGHT", "Right" }, { "LEFT", "Left" }, { "DOWN", "Down" }, { "UP", "Up" } },
-            { onChange = redraw })
+        local onAbsorb = function() return db.showAbsorb end
+        L:Toggle("Colour it by school", db, "colorSchool", { dep = onAbsorb, onChange = redraw })
+        L:Slider("Absorb text size", db, "absorbSize", 8, 24, 1, { width = W, dep = onAbsorb, onChange = redraw, fmt = px })
     end)
 end)

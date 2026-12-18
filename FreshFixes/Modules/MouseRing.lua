@@ -17,7 +17,12 @@ FF.Init("MouseRing", function()
         dot = false, dotSize = 6, dotClassColor = false,
         trail = false, trailShape = "glow", trailSize = 16, trailLength = 20, trailDuration = 0.5,
         trailBrightness = 80, trailClassColor = true, trailSparkle = false,
-    })
+    })    -- The page's own on/off switch is gone (the module switch does it): rings on (once)
+    if not db.enabledSeed then
+        db.enabledSeed = true
+        db.enabled = true
+    end
+
 
     -- Timed-ring defaults per kind. GCD/spell: sits full, empties when
     -- triggered and refills clockwise. Cast: hidden until you cast, fills.
@@ -702,7 +707,6 @@ FF.Init("MouseRing", function()
         local function rebuild()
             FF.RebuildSettings("MouseRing")
         end
-        L:Toggle("Enabled", db, "enabled", { onChange = update, tip = "Turns every ring on or off straight away" })
 
         L:Header("Rings")
         L:Desc("Add as many rings as you like. Rings sit on top of each other around the cursor - use different sizes to nest them.")

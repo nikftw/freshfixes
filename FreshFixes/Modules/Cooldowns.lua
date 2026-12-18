@@ -1863,7 +1863,6 @@ FF.Init("Cooldowns", function()
         local function spellLabel(spell)
             return ("%s%s%s)"):format(spell, TOTEM_STATE[spell] and " (lasts " or "  (", FF.Clock(tracked[spell]))
         end
-        local TEST_TIP = ("Fills the bars and buttons with made-up cooldowns for %d seconds so you can place them. Nothing is sent. Press again to clear."):format(TEST_SECONDS)
         L:Header("Visibility")
         L:Where("Where to show", db.where, { width = 220, dep = function() return db.show or db.btnShow end, onChange = M.Wake,
             tip = "Tick where the window and buttons may show. Your group and the place both have to be ticked: with only Raid group and Raid instances ticked, they show in a raid group inside a raid." })
@@ -1873,7 +1872,7 @@ FF.Init("Cooldowns", function()
         L:Buttons({ { "Unlock / lock window", function()
             db.locked = not db.locked
             M.Refresh()
-        end }, { "Test", M.Test, TEST_TIP } }, { dep = function() return db.show end })
+        end } }, { dep = function() return db.show end })
         local on = function() return db.show end
         local anyOn = function() return db.show or db.btnShow end
         L:Toggle("Only list spells that are on cooldown", db, "onlyOnCooldown", { dep = on, onChange = M.Refresh })
@@ -1911,7 +1910,7 @@ FF.Init("Cooldowns", function()
         L:Buttons({ { "Unlock / lock buttons", function()
             db.btnLocked = not db.btnLocked
             M.Refresh()
-        end }, { "Test", M.Test, TEST_TIP } }, { dep = bon })
+        end } }, { dep = bon })
         L:Slider("Icon size", db, "btnSize", 20, 64, 2, { dep = bon, onChange = M.Refresh })
         L:Slider("Buttons per row", db, "btnPerRow", 1, 20, 1, { dep = bon, onChange = M.Refresh,
             tip = "Per column when growing vertically" })

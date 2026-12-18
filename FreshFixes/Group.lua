@@ -248,6 +248,27 @@ FF.WHERE = {
     { title = "Place", { "world", "Open world" }, { "dungeon", "Dungeons" }, { "raidzone", "Raid instances" },
         { "pvp", "Battlegrounds" } },
 }
+-- Place only, with dungeons and raids as one choice (the consumable bars)
+FF.WHERE_PLACES = {
+    { title = "Place", { "dungeon+raidzone", "Dungeons / raids" }, { "pvp", "Battlegrounds" }, { "world", "Open world" } },
+}
+-- A choice's keys: "dungeon+raidzone" is two
+function FF.WhereKeys(choice)
+    local keys = {}
+    for k in choice:gmatch("[^+]+") do
+        keys[#keys + 1] = k
+    end
+    return keys
+end
+-- A choice is ticked while none of its keys is off
+function FF.WhereOn(off, choice)
+    for _, k in ipairs(FF.WhereKeys(choice)) do
+        if off[k] then
+            return false
+        end
+    end
+    return true
+end
 local PLACES = { party = "dungeon", scenario = "dungeon", raid = "raidzone", pvp = "pvp", arena = "pvp" }
 
 -- Shown here? Both your group and the place have to be ticked.
@@ -264,12 +285,12 @@ function FF.ShowsHere(off)
 end
 
 -- "Everywhere", "Nowhere" or what is ticked, for the dropdown
-function FF.WhereText(off)
+function FF.WhereText(off, sections)
     local parts = {}
-    for _, section in ipairs(FF.WHERE) do
+    for _, section in ipairs(sections or FF.WHERE) do
         local on = {}
         for _, c in ipairs(section) do
-            if not off[c[1]] then
+            if FF.WhereOn(off, c[1]) then
                 on[#on + 1] = c[2]
             end
         end

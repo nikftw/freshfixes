@@ -1518,21 +1518,26 @@ function Layout:Select(text, db, key, options, o)
     return self:Track(d, o.dep, o.why)
 end
 
--- A dropdown with boxes to tick for where something shows (see FF.WHERE)
+-- A dropdown with boxes to tick for where something shows (see FF.WHERE;
+-- o.sections: another list, such as FF.WHERE_PLACES)
 function Layout:Where(text, off, o)
     o = o or {}
+    local sections = o.sections or FF.WHERE
     local options = {}
-    for _, section in ipairs(FF.WHERE) do
+    for _, section in ipairs(sections) do
         options[#options + 1] = { false, FF.Hex(C.muted) .. section.title .. "|r", head = true }
         for _, c in ipairs(section) do
-            options[#options + 1] = { c[1], c[2], tick = function() return not off[c[1]] end }
+            options[#options + 1] = { c[1], c[2], tick = function() return FF.WhereOn(off, c[1]) end }
         end
     end
     local fs, control = label(self, text, o)
     local d = UI.Dropdown(self.parent, o.width or 180, options, function()
-        return FF.WhereText(off)
+        return FF.WhereText(off, sections)
     end, function(key)
-        off[key] = not off[key] or nil
+        local turnOn = not FF.WhereOn(off, key)
+        for _, k in ipairs(FF.WhereKeys(key)) do
+            off[k] = (not turnOn) or nil
+        end
         changed(o)
     end)
     d.text:SetWordWrap(false)
@@ -1655,4 +1660,63 @@ end
 
 function Layout:Space(h)
     self.y = self.y + (h or 8)
+end
+
+-- Border, zoom and count text of a click-to-use bar button (b.tex, b.count),
+-- from settings named <prefix>Border, <prefix>BorderColor, <prefix>BorderStyle,
+-- <prefix>Zoom, <prefix>Outline, <prefix>Font, <prefix>TextSize,
+-- <prefix>TextColor, <prefix>TextAnchor, <prefix>TextX, <prefix>TextY.
+-- The Consumes and Protection Potions bars share it.
+function FF.StyleBarButton(b, o, p)
+    -- border: bw px round the icon, plain colour or a border texture
+    local bw = o[p .. "Border"]
+    local bc = o[p .. "BorderColor"]
+    bc = bc and { bc.r, bc.g, bc.b, bc.a or 1 } or FF.C.border
+    for _, e in ipairs(b.ffEdges or {}) do
+        e:Hide()
+    end
+    local file = bw > 0 and FF.BorderPath(o[p .. "BorderStyle"])
+    FF.SetBg(b, bw > 0 and not file and bc or { 0, 0, 0, 0 })
+    if file then
+        b.edge = b.edge or CreateFrame("Frame", nil, b, "BackdropTemplate")
+        b.edge:SetAllPoints()
+        b.edge:SetFrameLevel(b:GetFrameLevel() + 2)
+        b.edge:SetBackdrop({ edgeFile = file, edgeSize = bw })
+        b.edge:SetBackdropBorderColor(bc[1], bc[2], bc[3], bc[4] or 1)
+        b.edge:Show()
+    elseif b.edge then
+        b.edge:Hide()
+    end
+    b.tex:ClearAllPoints()
+    b.tex:SetPoint("TOPLEFT", bw, -bw)
+    b.tex:SetPoint("BOTTOMRIGHT", -bw, bw)
+    local crop = 0.08 + (o[p .. "Zoom"] or 0) / 100 * 0.42 -- 0.08 hides the game's own frame
+    b.tex:SetTexCoord(crop, 1 - crop, crop, 1 - crop)
+    -- the count
+    local ol = o[p .. "Outline"]
+    b.count:ClearAllPoints()
+    b.count:SetPoint(o[p .. "TextAnchor"], o[p .. "TextX"], o[p .. "TextY"])
+    local plain = (ol == "thick" or ol == "thickslug") and "THICKOUTLINE"
+        or (ol == "outline" or ol == "slug") and "OUTLINE" or ""
+    local flags = plain
+    if ol == "slug" or ol == "thickslug" then -- smooth outline
+        flags = plain .. ", SLUG"
+        local E = EllesmereUI
+        if E and type(E.SlugFlag) == "function" then
+            local found, flag = pcall(E.SlugFlag, flags)
+            flags = found and type(flag) == "string" and flag or flags
+        end
+    end
+    local path = FF.FontPath(o[p .. "Font"])
+    local ok, set = pcall(b.count.SetFont, b.count, path, o[p .. "TextSize"], flags)
+    if not ok or set == false then -- no slug here: the plain outline
+        ok, set = pcall(b.count.SetFont, b.count, path, o[p .. "TextSize"], plain)
+    end
+    if not ok or set == false then -- a font that's gone: FF's own
+        b.count:SetFont(FF.FONT, o[p .. "TextSize"], plain)
+    end
+    local tc = o[p .. "TextColor"] or { r = 1, g = 1, b = 1, a = 1 }
+    b.count:SetTextColor(tc.r, tc.g, tc.b, tc.a or 1)
+    b.count:SetShadowColor(0, 0, 0, 1)
+    b.count:SetShadowOffset(ol == "shadow" and 1 or 0, ol == "shadow" and -1 or 0)
 end
