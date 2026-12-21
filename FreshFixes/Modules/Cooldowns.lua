@@ -1808,7 +1808,21 @@ FF.Init("Cooldowns", function()
         if db.reqHighlight then
             M.Highlight(forUnit or unit, key, spell)
         end
-        requestAlert(who, spell, forName and (forUnit and UnitName(forUnit) or forName))
+        -- No centre popup when I cannot use it: my own cooldown is the truth
+        -- when it can be read. If it is hidden (boss fights), trust the
+        -- "(ready in ...)" our request whisper adds when the requester sees it on cooldown.
+        local onCd = false
+        if not TOTEM_STATE[spell] then
+            local left = remaining(spell)
+            if left ~= nil then
+                onCd = left > 0
+            else
+                onCd = text:match(" please %(ready in [%dhm:]+%)$") ~= nil
+            end
+        end
+        if not onCd then
+            requestAlert(who, spell, forName and (forUnit and UnitName(forUnit) or forName))
+        end
         watchCasts()
     end
 
