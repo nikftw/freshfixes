@@ -34,7 +34,11 @@ end
 local hold
 local function pump()
     pumping = false
-    if locked() then
+    -- The lockdown flag can also be up just for being inside a raid or dungeon,
+    -- while sends are only refused during the boss fight itself. So try, and go
+    -- by the game's answer (AddOnMessageLockdown below); the flag alone only
+    -- counts on a client without that answer.
+    if locked() and not (Result and Result.AddOnMessageLockdown) then
         hold(true) -- resumed when the lockdown ends
         return
     end
@@ -73,6 +77,40 @@ local function enqueue(msg, channel, target)
     if not pumping then
         pump()
     end
+end
+
+-- Send right now, ahead of the queue (a cooldown was just used).
+-- Returns "sent", "queued" (throttled: first in line) or "locked" (the game
+-- refused it, boss fight: nothing is kept, the caller tries again).
+function FF.SendNow(mod, payload, channel)
+    if channel == "GROUP" then
+        channel = FF.GroupChannel()
+    end
+    if not channel then
+        return
+    end
+    local msg = mod .. "~" .. payload
+    if #msg > MAX or not (Result and Result.AddOnMessageLockdown) then
+        if locked() then
+            return "locked"
+        end
+        FF.Send(mod, payload, channel)
+        return "queued"
+    end
+    local result = send(PREFIX, msg, channel)
+    if result == Result.AddOnMessageLockdown then
+        return "locked"
+    elseif result == Result.AddonMessageThrottle or result == Result.ChannelThrottle then
+        head = head - 1
+        queue[head] = { msg, channel }
+        if not pumping then
+            pumping = true
+            C_Timer.After(1 / REGEN, pump)
+        end
+        return "queued"
+    end
+    tokens = tokens - 1
+    return "sent"
 end
 
 local function resume()

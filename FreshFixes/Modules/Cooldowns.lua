@@ -24,13 +24,19 @@ local M = FF.Module("Cooldowns")
 -- Own totems come from GetTotemInfo + PLAYER_TOTEM_UPDATE; other shamans'
 -- from their "D" reports or seen casts (a cast of another totem of the same
 -- element ends it). A totem killed early is only seen for Fresh Fixes users.
--- Forever limits: during boss encounters addon messages are blocked
--- (C_ChatInfo.InChatMessagingLockdown), so nobody's reports arrive until the
--- fight ends; our "U" reports are held and sent with the time left when the
--- lockdown lifts, and the after-combat "H" (plus a resync every 30 s out of
--- combat) fixes anything else. Local casts/totems still update at once.
--- In any combat the client hides other players' casts (secret spell IDs), so
--- a player without Fresh Fixes who uses a cooldown in combat is never seen.
+--  5. ForeverCDs (prefix "FCDS", receive only): "H|2|<spell>=<seconds left>,..."
+--     and "C|<spell>|<seconds>"; <spell> is the name in lower case, letters only.
+--  6. Boss fights, worked out from what stays visible: a druid's cast that
+--     lines up with a res landing on a dead raid member (Rebirth), and a
+--     shaman who stands up with no res (Reincarnation).
+-- Our own casts can always be read, also in combat, and are sent the moment
+-- they happen (FF.SendNow). Everyone with the module on reports in any group,
+-- wherever their own window is set to show.
+-- Forever limits: during boss encounters the game refuses addon messages, so
+-- those "U" reports are kept and sent with the time left the moment it takes
+-- them again; after each boss everyone also sends their full list. In any
+-- combat the client hides other players' casts (secret spell IDs), so a player
+-- with no add-on who uses a cooldown in combat is only seen through 6.
 -- Not supported: LibOpenRaid (Details!/OmniCD) doesn't load below interface
 -- 100000, so it never runs on Forever; NovaRaidCompanion sends
 -- AceSerializer/LibDeflate blobs. Merfin's raid cooldowns (a paid WeakAura
@@ -325,6 +331,7 @@ FF.Init("Cooldowns", function()
         return out
     end
 
+    local castAt = {} -- [spell] = when I last cast it
     -- Seconds left on one of my spells (utility totems: time until it runs
     -- out); in combat the times can be secret, so fall back to what we last
     -- recorded (nil = don't know).
@@ -333,6 +340,10 @@ FF.Init("Cooldowns", function()
         local totems = TOTEM_STATE[name] and ownTotems()
         if totems then
             return totems[name] or 0
+        end
+        if hidden and not TOTEM_STATE[name] and name ~= "Soulstone Resurrection"
+            and GetTime() - (castAt[name] or 0) > 3 and FF.SpellReady(mySpell(name)) then
+            return 0
         end
         if hidden or TOTEM_STATE[name] then
             local me = myKey and members[slot(myKey)]
@@ -396,6 +407,14 @@ FF.Init("Cooldowns", function()
         return spells, list
     end
 
+    -- The game's "messaging lockdown" flag: up in boss fights, and possibly in
+    -- the whole raid or dungeon, so it's a hint, not proof that a send fails
+    local function lockedDown()
+        local f = C_ChatInfo.InChatMessagingLockdown
+        local v = f and f()
+        return not readable(v) or v == true
+    end
+
     -- Our own known spells go straight into the window, then to the group.
     -- onlyChanged: skip the message unless a ready time moved since we last
     -- sent it (after combat, to catch casts the client hid from us)
@@ -414,6 +433,9 @@ FF.Init("Cooldowns", function()
                 end
             end
             record(myKey, FF.UnitIdentity("player"), spells, nil, "player")
+        end
+        if lockedDown() and InCombatLockdown() then
+            return -- boss fight: it would sit in the queue and go stale; sent after the fight
         end
         local now, changed, parts = GetTime(), not onlyChanged, {}
         for _, name in ipairs(list) do
@@ -440,55 +462,79 @@ FF.Init("Cooldowns", function()
         end
     end
 
-    -- Boss fights block addon messages. A "U" sent then would sit in the queue
-    -- and arrive with a stale time, so it's kept here (ready time and target)
-    -- and sent with the time left once messages flow again.
-    local function lockedDown()
-        local f = C_ChatInfo.InChatMessagingLockdown
-        local v = f and f()
-        return not readable(v) or v == true
-    end
-    local heldUses = {} -- [spell] = { readyAt, target }
+    -- Boss fights refuse addon messages. A "U" from then is kept here (ready
+    -- time and target) and tried again until the game takes it, always with the
+    -- time left at that moment. One that was taken while the lockdown flag was
+    -- up is sent once more when the flag drops, in case nobody got it.
+    local heldUses = {} -- [spell] = { readyAt, target, sent }
     local flushTimer
+    local function sendU(name, u)
+        local rem = math.max(0, math.floor(u[1] - GetTime() + 0.5))
+        local how = FF.SendNow("D", ("U%s:%d:%s"):format(name, rem, u[2] or ""), "GROUP")
+        if how == "sent" or how == "queued" then
+            sentReady[name] = u[1]
+            return true
+        end
+        return false
+    end
     local function flushUses()
         flushTimer = nil
-        if not next(heldUses) then
+        if not IsInGroup() then
+            wipe(heldUses)
             return
         end
-        if lockedDown() then
-            flushTimer = C_Timer.NewTimer(2, flushUses)
-            return
-        end
-        local now = GetTime()
+        local flag = lockedDown()
         for name, u in pairs(heldUses) do
-            local rem = math.floor(u[1] - now + 0.5)
-            if rem > 0 and IsInGroup() then
-                sentReady[name] = u[1]
-                FF.Send("D", ("U%s:%d:%s"):format(name, rem, u[2] or ""), "GROUP")
+            if u[1] <= GetTime() then
+                heldUses[name] = nil -- ready again by now: nothing to tell
+            elseif not (flag and u[3]) then
+                if not sendU(name, u) then
+                    break -- still refused: so are the others
+                end
+                if flag then
+                    u[3] = true
+                else
+                    heldUses[name] = nil
+                end
             end
         end
-        wipe(heldUses)
-    end
-    local function flushSoon()
-        if next(heldUses) and not flushTimer then
-            flushTimer = C_Timer.NewTimer(1, flushUses)
+        if next(heldUses) then
+            flushTimer = C_Timer.NewTimer(2, flushUses)
         end
     end
-    FF.On("ENCOUNTER_END", flushSoon)
+    local function flushSoon()
+        if next(heldUses) then
+            if flushTimer then
+                flushTimer:Cancel()
+            end
+            flushTimer = C_Timer.NewTimer(0.1, flushUses)
+        end
+    end
     FF.On("PLAYER_REGEN_ENABLED", flushSoon)
     FF.On("ADDON_RESTRICTION_STATE_CHANGED", flushSoon)
+    FF.On("ENCOUNTER_END", function()
+        flushSoon()
+        -- then everyone's full list, spread out: replaces whatever others had
+        -- to work out during the fight
+        C_Timer.After(2 + math.random() * 4, function()
+            announceHave()
+            M.Refresh()
+        end)
+    end)
     local function sendUse(name, rem, target)
         if not IsInGroup() then
             return
         end
-        if lockedDown() then
-            heldUses[name] = { GetTime() + rem, target }
-            flushSoon()
-            return
-        end
+        local u = { GetTime() + rem, target }
+        local ok = sendU(name, u)
         heldUses[name] = nil
-        sentReady[name] = GetTime() + rem
-        FF.Send("D", ("U%s:%d:%s"):format(name, rem, target or ""), "GROUP")
+        if not ok or lockedDown() then
+            u[3] = ok
+            heldUses[name] = u
+            if not flushTimer then
+                flushTimer = C_Timer.NewTimer(2, flushUses)
+            end
+        end
     end
 
     -- `name` is a totem a shaman (m) just put down: their utility totem of the
@@ -509,6 +555,26 @@ FF.Init("Cooldowns", function()
     -- anywhere with open world on)
     local function active()
         return (db.show or db.btnShow) and FF.ShowsHere(db.where) and true or false
+    end
+
+    -- Tell the group about my cooldowns? In any group, wherever my own window is
+    -- set to show: others may be watching. Not to strangers in battlegrounds.
+    local function sharing()
+        if not IsInGroup() then
+            return false
+        end
+        local _, kind = IsInInstance()
+        return active() or (kind ~= "pvp" and kind ~= "arena")
+    end
+
+    -- Not showing here: drop everyone else, keep my own times
+    local function forgetOthers()
+        local mine = myKey and slot(myKey)
+        for s in pairs(members) do
+            if s ~= mine then
+                members[s] = nil
+            end
+        end
     end
 
     -- Cooldowns every level-60 member of a class has (no talents, races or
@@ -556,12 +622,17 @@ FF.Init("Cooldowns", function()
     end
 
     FF.OnComm("D", function(payload, channel, display, key)
-        if channel == "WHISPER" or channel == "GUILD" or not active() then
+        if channel == "WHISPER" or channel == "GUILD" then
             return
         end
         local op, data = payload:sub(1, 1), payload:sub(2)
         if op == "Q" then
-            C_Timer.After(math.random() * 3, announceHave)
+            if sharing() then
+                C_Timer.After(math.random() * 3, function() announceHave() end)
+            end
+            return
+        end
+        if not active() then
             return
         end
         if FF.SameChar(key, myKey or FF.UnitKey("player")) then
@@ -607,9 +678,22 @@ FF.Init("Cooldowns", function()
     --  MRT (ExCD2.lua): prefix "EXRTADD", tab-separated "rcd SQ id:sec;id:sec"
     -- Their times are cooldowns, so utility totems (TOTEM_STATE) are ignored.
     ---------------------------------------------------------------------------
-    local ORA, MRT = "oRA", "EXRTADD"
+    local ORA, MRT, FCDS = "oRA", "EXRTADD", "FCDS"
     C_ChatInfo.RegisterAddonMessagePrefix(ORA)
     C_ChatInfo.RegisterAddonMessagePrefix(MRT)
+    C_ChatInfo.RegisterAddonMessagePrefix(FCDS)
+    -- ForeverCDs writes "blessingofprotection"
+    local function cdFromKey(spells, key, rem)
+        if not rem or rem < 0 or rem > 7200 then
+            return
+        end
+        for name in pairs(tracked) do
+            local k = name:lower():gsub("[^%w]", "")
+            if (k == key or (key == "soulstone" and name == "Soulstone Resurrection")) and not TOTEM_STATE[name] then
+                spells[name] = rem
+            end
+        end
+    end
     local OTHER_CHANNELS = { RAID = true, PARTY = true, INSTANCE_CHAT = true }
     local function cdFromId(spells, id, rem)
         local name = id and spellName(id)
@@ -618,7 +702,7 @@ FF.Init("Cooldowns", function()
         end
     end
     local function onOtherAddon(_, prefix, msg, channel, sender)
-        if not readable(prefix) or (prefix ~= ORA and prefix ~= MRT) then
+        if not readable(prefix) or (prefix ~= ORA and prefix ~= MRT and prefix ~= FCDS) then
             return
         end
         if not (readable(msg) and readable(channel) and readable(sender)) or type(msg) ~= "string"
@@ -635,6 +719,15 @@ FF.Init("Cooldowns", function()
                 cdFromId(spells, tonumber(a), tonumber(b))
             elseif op == "Reincarnation" and tracked["Reincarnation"] and tonumber(a) and tonumber(a) >= 0 then
                 spells["Reincarnation"] = tonumber(a)
+            end
+        elseif prefix == FCDS then
+            local key, sec = msg:match("^C|(%w+)|(%d+)$")
+            if key then
+                cdFromKey(spells, key, tonumber(sec))
+            else
+                for k, v in (msg:match("^H|%d+|(.*)$") or ""):gmatch("(%w+)=(%d+)") do
+                    cdFromKey(spells, k, tonumber(v))
+                end
             end
         else
             local sub, op, list = strsplit("\t", msg)
@@ -666,16 +759,161 @@ FF.Init("Cooldowns", function()
     local others = CreateFrame("Frame") -- group members' casts (players without an add-on)
     local sentTo = {} -- [spell name] = target name from UNIT_SPELLCAST_SENT
 
+    ---------------------------------------------------------------------------
+    -- Boss fights: nobody's messages arrive and other players' spells are
+    -- hidden, but who starts a cast, who has a res coming and who is dead
+    -- aren't. Only used in combat; the lists sent after the fight replace it.
+    ---------------------------------------------------------------------------
+    local boss = CreateFrame("Frame")
+    local druids = {} -- frames, one per druid in the group (tells us who cast)
+    local druidCast = {} -- [unit] = when their current cast started
+    local resOn -- { target name, time } the last res that landed on a dead member
+    local downAt, resAt = {}, {} -- [player slot] = died / last had a res coming
+
+    local function pairRes()
+        if not resOn then
+            return
+        end
+        local who
+        for u, t in pairs(druidCast) do
+            if math.abs(t - resOn[2]) < 0.4 then
+                if who then
+                    return -- two druids started at once: can't tell
+                end
+                who = u
+            end
+        end
+        return who
+    end
+    local function druidEvent(self, event)
+        local u, now = self.unit, GetTime()
+        if event == "UNIT_SPELLCAST_START" then
+            druidCast[u] = now
+        elseif event == "UNIT_SPELLCAST_SUCCEEDED" then
+            local t = druidCast[u]
+            if t and now - t > 1 and InCombatLockdown() and pairRes() == u then
+                local target = resOn[1]
+                resOn = nil
+                local display, key = FF.UnitIdentity(u)
+                local m = key and members[slot(key)]
+                if key and tracked["Rebirth"] and not (m and (m.spells["Rebirth"] or 0) > now + 1) then
+                    record(key, display, { ["Rebirth"] = m and m.cd["Rebirth"] or tracked["Rebirth"] },
+                        { ["Rebirth"] = target }, u)
+                    M.Refresh()
+                end
+            end
+        else -- stopped: SUCCEEDED can come just after
+            C_Timer.After(0.3, function()
+                if druidCast[u] and druidCast[u] <= now then
+                    druidCast[u] = nil
+                end
+            end)
+        end
+    end
+    -- A soulstone on this player that we know of
+    local function stoned(name)
+        for _, m in pairs(members) do
+            if m.lastOn["Soulstone Resurrection"] == name then
+                return true
+            end
+        end
+        return false
+    end
+    boss:SetScript("OnEvent", function(_, event, unit)
+        if not readable(unit) or type(unit) ~= "string" or not InCombatLockdown()
+            or not (unit:find("^raid%d") or unit:find("^party%d")) then
+            return
+        end
+        local name = UnitName(unit)
+        local display, key = FF.UnitIdentity(unit)
+        if not key or not readable(name) then
+            return
+        end
+        local s, now = slot(key), GetTime()
+        if event == "INCOMING_RESURRECT_CHANGED" then
+            local has = UnitHasIncomingResurrection and UnitHasIncomingResurrection(unit)
+            if readable(has) and has and UnitIsDeadOrGhost(unit) then
+                resAt[s] = now
+                resOn = { name, now }
+            end
+            return
+        end
+        -- UNIT_HEALTH: a shaman who died and stands again
+        local _, class = UnitClass(unit)
+        if not readable(class) or class ~= "SHAMAN" then
+            return
+        end
+        if UnitIsDeadOrGhost(unit) then
+            downAt[s] = downAt[s] or now
+            if UnitIsGhost(unit) then
+                downAt[s] = math.huge -- released: they can run back in
+            end
+        elseif downAt[s] then
+            local died = downAt[s]
+            downAt[s] = nil
+            local m = members[s]
+            if died ~= math.huge and now > died and (resAt[s] or 0) < died and not stoned(name) and not UnitIsUnit(unit, "player")
+                and tracked["Reincarnation"] and not (m and (m.spells["Reincarnation"] or 0) > now + 1) then
+                record(key, display, { ["Reincarnation"] = m and m.cd["Reincarnation"] or tracked["Reincarnation"] }, nil, unit)
+                M.Refresh()
+            end
+        end
+    end)
+    function M.WatchBoss()
+        boss:UnregisterAllEvents()
+        for _, f in ipairs(druids) do
+            f:UnregisterAllEvents()
+        end
+        wipe(druidCast)
+        if not (active() and IsInGroup()) then
+            return
+        end
+        boss:RegisterEvent("INCOMING_RESURRECT_CHANGED")
+        local n, shaman = 0, false
+        for _, u in ipairs(FF.GroupUnits()) do
+            local _, class = UnitClass(u)
+            if readable(class) and not UnitIsUnit(u, "player") then
+                if class == "DRUID" then
+                    n = n + 1
+                    local f = druids[n]
+                    if not f then
+                        f = CreateFrame("Frame")
+                        f:SetScript("OnEvent", druidEvent)
+                        druids[n] = f
+                    end
+                    f.unit = u
+                    f:RegisterUnitEvent("UNIT_SPELLCAST_START", u)
+                    f:RegisterUnitEvent("UNIT_SPELLCAST_STOP", u)
+                    f:RegisterUnitEvent("UNIT_SPELLCAST_SUCCEEDED", u)
+                elseif class == "SHAMAN" then
+                    shaman = true
+                end
+            end
+        end
+        if shaman then
+            boss:RegisterEvent("UNIT_HEALTH")
+        end
+    end
+    FF.On("PLAYER_REGEN_ENABLED", function()
+        wipe(downAt)
+        wipe(resAt)
+        resOn = nil
+    end)
+
     local function listenCasts()
         casts:UnregisterAllEvents()
         others:UnregisterAllEvents()
-        if active() and IsInGroup() then
+        if sharing() then
             casts:RegisterUnitEvent("UNIT_SPELLCAST_SUCCEEDED", "player")
             casts:RegisterUnitEvent("UNIT_SPELLCAST_SENT", "player")
             casts:RegisterEvent("PLAYER_REGEN_ENABLED")
             casts:RegisterEvent("PLAYER_TOTEM_UPDATE")
+            casts:RegisterEvent("SPELL_UPDATE_COOLDOWN")
+        end
+        if active() and IsInGroup() then
             others:RegisterEvent("UNIT_SPELLCAST_SUCCEEDED")
         end
+        M.WatchBoss()
     end
 
     -- [spellID] = spell name or false
@@ -723,15 +961,15 @@ FF.Init("Cooldowns", function()
             announceHave()
             seedRoster()
         elseif not active() then
-            wipe(members)
+            forgetOthers()
         end
         M.Refresh()
     end
-    -- Every 30 s out of combat: tell the group about any of my cooldowns whose
+    -- Every 30 s outside boss fights: tell the group about any of my cooldowns whose
     -- time moved since I last said (a cast the client hid, a report that never
     -- arrived). Nothing is sent when nothing changed.
     C_Timer.NewTicker(30, function()
-        if active() and IsInGroup() and not InCombatLockdown() and not lockedDown() then
+        if sharing() then
             announceHave(true)
         end
     end)
@@ -739,10 +977,12 @@ FF.Init("Cooldowns", function()
         listenCasts()
         -- after a login or reload in a group: list everyone and tell them mine
         C_Timer.After(5, function()
-            if active() and IsInGroup() then
-                FF.Send("D", "Q", "GROUP")
+            if sharing() then
+                if active() then
+                    FF.Send("D", "Q", "GROUP")
+                    seedRoster()
+                end
                 announceHave()
-                seedRoster()
                 M.Refresh()
             end
         end)
@@ -750,7 +990,7 @@ FF.Init("Cooldowns", function()
     FF.On("FF_ZONE", function()
         listenCasts()
         if not active() then
-            wipe(members)
+            forgetOthers()
         elseif IsInGroup() then
             FF.Send("D", "Q", "GROUP")
             seedRoster()
@@ -803,7 +1043,32 @@ FF.Init("Cooldowns", function()
         end)
     end
 
+    -- A cooldown of mine ended sooner than I told the group (a reset, or a
+    -- talent we don't know about): say so, also in combat
+    local readyTimer
+    local function checkReady()
+        readyTimer = nil
+        myKey = myKey or FF.UnitKey("player")
+        local me, now, hit = myKey and members[slot(myKey)], GetTime(), false
+        for name, ready in pairs(me and me.spells or {}) do
+            if ready > now + 3 and tracked[name] and not TOTEM_STATE[name] and name ~= "Soulstone Resurrection"
+                and now - (castAt[name] or 0) > 3 and known(name) and FF.SpellReady(mySpell(name)) then
+                me.spells[name] = now
+                me.lastOn[name] = nil
+                sendUse(name, 0)
+                hit = true
+            end
+        end
+        if hit then
+            M.Refresh()
+        end
+    end
+
     casts:SetScript("OnEvent", function(_, event, _, a2, a3, a4)
+        if event == "SPELL_UPDATE_COOLDOWN" then
+            readyTimer = readyTimer or C_Timer.NewTimer(1, checkReady)
+            return
+        end
         if event == "PLAYER_TOTEM_UPDATE" then
             totemUpdate()
             return
@@ -811,7 +1076,7 @@ FF.Init("Cooldowns", function()
             -- casts during a restricted fight never reached us: tell the group
             -- whatever changed now that our cooldowns are readable again
             C_Timer.After(1 + math.random() * 2, function()
-                if active() then
+                if sharing() then
                     announceHave(true)
                     M.Refresh()
                 end
@@ -839,6 +1104,7 @@ FF.Init("Cooldowns", function()
         if not tracked[name] or TOTEM_STATE[name] then
             return
         end
+        castAt[name] = GetTime()
         C_Timer.After(0.2, function()
             local start, duration, hidden = FF.SpellCooldown(mySpell(name))
             local rem = not hidden and start and duration > 1.5 and math.max(0, start + duration - GetTime()) or 0
@@ -882,8 +1148,10 @@ FF.Init("Cooldowns", function()
             if on and inGroup and not wasInGroup then
                 FF.Send("D", "Q", "GROUP")
             end
-            if on and inGroup then
+            if sharing() then
                 announceHave()
+            end
+            if on and inGroup then
                 seedRoster()
             end
             wasInGroup = inGroup

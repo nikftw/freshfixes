@@ -138,6 +138,16 @@ function FF.SpellCooldown(spell)
     end
 end
 
+-- Is this spell off cooldown? Works in combat too: whether a cooldown runs is
+-- never hidden, only its times are. nil = can't tell.
+function FF.SpellReady(spell)
+    local cd = C_Spell.GetSpellCooldown(spell)
+    if not cd or not (readable(cd.isActive) and readable(cd.isEnabled)) or cd.isActive == nil then
+        return nil
+    end
+    return cd.isActive == false and cd.isEnabled ~= false
+end
+
 -- Friend or guild member (by "Name" / "Name-Realm")
 function FF.IsFriendOrGuild(name)
     if not name or not readable(name) then

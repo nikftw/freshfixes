@@ -248,8 +248,8 @@ FF.Init("Graphics", function()
     local function EnsureOutlineModeForSelfHighlight()
         local changed = false
         local outlines = Cat.BY_KEY.outlineMode
-        if not outlines then
-            return false
+        if not outlines or (IsManaged(outlines) and db.values.outlineMode == 0) then
+            return false -- Unit outlines set to Disabled by the player: leave it
         end
         for _, cvar in ipairs({ outlines.cvar, db.raid and outlines.raid or nil }) do
             local state, info = Probe(cvar)
