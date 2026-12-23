@@ -239,26 +239,34 @@ FF.Init("Graphics", function()
         return SetCVarSafe(cvar, value)
     end
 
-    local function ApplyOutlinesOff(entry, sparkleOn)
-        local outlines = entry.outlinesOff and Cat.BY_KEY[entry.outlinesOff]
-        if not outlines or IsSupported(outlines) then
+    -- Quest sparkles used to force graphicsOutlineMode to 0 when outline mode
+    -- looked unsupported. That also removes the Self Highlight outline, so
+    -- sparkles no longer change outline mode.
+
+    -- Self highlight outline does not draw while graphicsOutlineMode is 0.
+    -- Turning that highlight on raises a disabled outline mode to High (2).
+    local function EnsureOutlineModeForSelfHighlight()
+        local changed = false
+        local outlines = Cat.BY_KEY.outlineMode
+        if not outlines then
             return false
         end
-        local changed = false
-        for _, cvar in ipairs({ outlines.cvar, outlines.raid }) do
-            if sparkleOn then
-                if (cvar == outlines.cvar or db.raid) and Write(cvar, "0") == "changed" then
+        for _, cvar in ipairs({ outlines.cvar, db.raid and outlines.raid or nil }) do
+            local state, info = Probe(cvar)
+            if state == "ok" and Same(info.value, "0") then
+                if Write(cvar, "2") == "changed" then
                     changed = true
                 end
-            elseif RestoreOriginal(cvar) then
-                changed = true
             end
         end
         return changed
     end
 
     local function ApplyEntry(entry)
-        if not IsSupported(entry) then
+        -- Outline mode can still be set with /console even when the video
+        -- support check hides it, and the Self Highlight outline depends on it.
+        local outlineWritable = entry.key == "outlineMode" and Probe(entry.cvar) ~= "missing"
+        if not IsSupported(entry) and not outlineWritable then
             return false
         end
         local value
@@ -267,7 +275,6 @@ FF.Init("Graphics", function()
         end
         if value == nil then
             local restored = RestoreOriginal(entry.cvar)
-            restored = ApplyOutlinesOff(entry, false) or restored
             return RestoreOriginal(entry.raid) or restored
         end
         local text = Encode(entry, value)
@@ -277,9 +284,8 @@ FF.Init("Graphics", function()
             local rs = Write(entry.raid, text)
             changed = changed or rs == "changed"
         end
-        if entry.outlinesOff then
-            local written = state == "changed" or state == "same" or state == "clamped"
-            changed = ApplyOutlinesOff(entry, value == true and written) or changed
+        if entry.key == "findOutline" and value == true then
+            changed = EnsureOutlineModeForSelfHighlight() or changed
         end
         return changed
     end
@@ -556,7 +562,8 @@ FF.Init("Graphics", function()
                 L:Desc(section.note)
             end
             for _, entry in ipairs(section.entries) do
-                if IsSupported(entry) and Probe(entry.cvar) ~= "missing" then
+                local outlineVisible = entry.key == "outlineMode" and Probe(entry.cvar) ~= "missing"
+                if (IsSupported(entry) or outlineVisible) and Probe(entry.cvar) ~= "missing" then
                     local px = proxyFor(entry)
                     if entry.kind == "bool" then
                         L:Toggle(entry.label, px, "v", { tip = entry.tip })

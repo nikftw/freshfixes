@@ -343,7 +343,7 @@ ns.SECTIONS = {
             -- must read 0 for the sparkle to show (Core.ApplyEntry).
             { key = "lootSparkle", cvar = "outlineModeShowLootEffectWhenDisabled", where = false, outlinesOff = "outlineMode",
               label = "Quest item sparkles", kind = "bool", best = true, labels = ON_OFF,
-              tip = "Glitter on quest items you can loot, such as quest crates and plants. The game draws it only while outlines are off: where this client cannot draw outlines, On turns them off for you; where it can, set Unit outlines to Disabled." },
+              tip = "Glitter on quest items you can loot, such as quest crates and plants. The game draws it only while outlines are off. Fresh Fixes does not turn outlines off for this, because that also removes the Self Highlight outline." },
             { key = "interactIconObjects", howNote = "Blizzard's menu sets both interact icon rows together with one choice.", cvar = "SoftTargetIconGameObject", where = "Options > Accessibility",
               label = "Interact icon on objects", kind = "bool", best = true, labels = ON_OFF,
               tip = "An icon over the chest, herb, ore or other object the interact key would use. Shows only with Interact key targeting on." },
