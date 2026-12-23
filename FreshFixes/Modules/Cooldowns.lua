@@ -28,7 +28,9 @@ local M = FF.Module("Cooldowns")
 --     and "C|<spell>|<seconds>"; <spell> is the name in lower case, letters only.
 --  6. Boss fights, worked out from what stays visible: a druid's cast that
 --     lines up with a res landing on a dead raid member (Rebirth), and a
---     shaman who stands up with no res (Reincarnation).
+--     shaman who stands up with no res (Reincarnation), and a "big defensive"
+--     buff that appears the moment someone casts (Shield Wall, Divine Shield,
+--     Blessing of Protection...; see BIG).
 -- Our own casts can always be read, also in combat, and are sent the moment
 -- they happen (FF.SendNow). Everyone with the module on reports in any group,
 -- wherever their own window is set to show.
@@ -765,7 +767,7 @@ FF.Init("Cooldowns", function()
     -- aren't. Only used in combat; the lists sent after the fight replace it.
     ---------------------------------------------------------------------------
     local boss = CreateFrame("Frame")
-    local druids = {} -- frames, one per druid in the group (tells us who cast)
+    local watchers = {} -- frames, one per group member (tells us who cast)
     local druidCast = {} -- [unit] = when their current cast started
     local resOn -- { target name, time } the last res that landed on a dead member
     local downAt, resAt = {}, {} -- [player slot] = died / last had a res coming
@@ -785,8 +787,131 @@ FF.Init("Cooldowns", function()
         end
         return who
     end
-    local function druidEvent(self, event)
+    -- Buffs stay hidden in a fight, except that one is there and that the game
+    -- counts it as a big defensive (AuraIsBigDefensive says which spells are).
+    -- Who cast at that instant gives the caster; their class and what they
+    -- have ready gives the spell; if two fit, how long the buff lasted decides.
+    -- { spell, class, buff seconds at each rank, on others too }
+    local BIG = {
+        { "Shield Wall", "WARRIOR", { 12 } }, { "Last Stand", "WARRIOR", { 20 } },
+        { "Retaliation", "WARRIOR", { 15 } }, { "Recklessness", "WARRIOR", { 15 } },
+        { "Divine Shield", "PALADIN", { 12, 10 } }, { "Blessing of Protection", "PALADIN", { 10, 8, 6 }, true },
+        { "Templar's Bulwark", "PALADIN" }, { "Ice Block", "MAGE", { 10 } },
+        { "Barkskin", "DRUID", { 15 } }, { "Frenzied Regeneration", "DRUID", { 10 } },
+    }
+    local isBig = {}
+    local function big(name)
+        if isBig[name] == nil then
+            isBig[name] = false
+            for _, id in ipairs(RANKS[name] or {}) do
+                local ok, v = pcall(C_UnitAuras.AuraIsBigDefensive, id)
+                if ok and readable(v) and v == true then
+                    isBig[name] = true
+                end
+            end
+        end
+        return isBig[name]
+    end
+    local inFight = false
+    local castTime = {} -- [unit] = their last finished cast
+    local buffs = {} -- [unit] = { [aura instance] = { since, candidates } }
+    local dirty, scanTimer = {}, nil
+
+    local function bigUsed(c, since)
+        local display, key = FF.UnitIdentity(c.unit)
+        local m = key and members[slot(key)]
+        if key and not (m and (m.spells[c.spell] or 0) > GetTime() + 1) then
+            local full = m and m.cd[c.spell] or tracked[c.spell]
+            record(key, display, { [c.spell] = math.max(0, full - (GetTime() - since)) },
+                c.on and { [c.spell] = c.on } or nil, c.unit)
+            M.Refresh()
+        end
+    end
+    -- Which tracked spells could this new buff on `unit` be?
+    local function candidates(unit, now)
+        local out = {}
+        local selfCast = castTime[unit] and now - castTime[unit] < 0.5
+        for _, u in ipairs(FF.GroupUnits()) do
+            local mine = u == unit
+            if castTime[u] and now - castTime[u] < 0.5 and (mine or not selfCast) then
+                local _, class = UnitClass(u)
+                local _, key = FF.UnitIdentity(u)
+                local m = key and members[slot(key)]
+                for _, b in ipairs(BIG) do
+                    if readable(class) and b[2] == class and (mine or b[4]) and tracked[b[1]] and big(b[1])
+                        and m and m.spells[b[1]] and m.spells[b[1]] <= now + 1 then
+                        local n = not mine and UnitName(unit)
+                        out[#out + 1] = { unit = u, spell = b[1], dur = b[3], on = n and readable(n) and n or nil }
+                    end
+                end
+            end
+        end
+        return out
+    end
+    local function scanBuffs(unit, first)
+        local ok, ids = pcall(C_UnitAuras.GetUnitAuraInstanceIDs, unit, "HELPFUL|BIG_DEFENSIVE")
+        if not ok or not readable(ids) or type(ids) ~= "table" then
+            return
+        end
+        local had, has, now = buffs[unit] or {}, {}, GetTime()
+        for _, id in ipairs(ids) do
+            if readable(id) then
+                has[id] = had[id]
+                if not has[id] then
+                    local c = not first and candidates(unit, now) or {}
+                    if #c == 1 then
+                        bigUsed(c[1], now)
+                        c = {}
+                    end
+                    has[id] = { now, c }
+                end
+            end
+        end
+        for id, b in pairs(had) do
+            if not has[id] and #b[2] > 1 then
+                -- gone: the length says which one it was
+                local lasted, hit, unsure, n = now - b[1], nil, nil, 0
+                for _, c in ipairs(b[2]) do
+                    if not c.dur then
+                        unsure = c
+                    end
+                    for _, d in ipairs(c.dur or {}) do
+                        if math.abs(lasted - d) < 0.8 then
+                            hit = c
+                            n = n + 1
+                        end
+                    end
+                end
+                if n == 1 then
+                    bigUsed(hit, b[1])
+                elseif n == 0 and unsure then
+                    bigUsed(unsure, b[1])
+                end
+            end
+        end
+        buffs[unit] = has
+    end
+    local function scanDirty()
+        scanTimer = nil
+        for u in pairs(dirty) do
+            dirty[u] = nil
+            scanBuffs(u)
+        end
+    end
+
+    local function memberEvent(self, event)
         local u, now = self.unit, GetTime()
+        if event == "UNIT_AURA" then
+            dirty[u] = true
+            scanTimer = scanTimer or C_Timer.NewTimer(0.15, scanDirty)
+            return
+        end
+        if event == "UNIT_SPELLCAST_SUCCEEDED" then
+            castTime[u] = now
+        end
+        if not self.druid then
+            return
+        end
         if event == "UNIT_SPELLCAST_START" then
             druidCast[u] = now
         elseif event == "UNIT_SPELLCAST_SUCCEEDED" then
@@ -861,10 +986,13 @@ FF.Init("Cooldowns", function()
     end)
     function M.WatchBoss()
         boss:UnregisterAllEvents()
-        for _, f in ipairs(druids) do
+        for _, f in ipairs(watchers) do
             f:UnregisterAllEvents()
         end
         wipe(druidCast)
+        wipe(castTime)
+        wipe(buffs) -- unit numbers may have moved
+        wipe(dirty)
         if not (active() and IsInGroup()) then
             return
         end
@@ -873,19 +1001,26 @@ FF.Init("Cooldowns", function()
         for _, u in ipairs(FF.GroupUnits()) do
             local _, class = UnitClass(u)
             if readable(class) and not UnitIsUnit(u, "player") then
-                if class == "DRUID" then
+                if class == "DRUID" or inFight then
                     n = n + 1
-                    local f = druids[n]
+                    local f = watchers[n]
                     if not f then
                         f = CreateFrame("Frame")
-                        f:SetScript("OnEvent", druidEvent)
-                        druids[n] = f
+                        f:SetScript("OnEvent", memberEvent)
+                        watchers[n] = f
                     end
-                    f.unit = u
-                    f:RegisterUnitEvent("UNIT_SPELLCAST_START", u)
-                    f:RegisterUnitEvent("UNIT_SPELLCAST_STOP", u)
+                    f.unit, f.druid = u, class == "DRUID"
                     f:RegisterUnitEvent("UNIT_SPELLCAST_SUCCEEDED", u)
-                elseif class == "SHAMAN" then
+                    if f.druid then
+                        f:RegisterUnitEvent("UNIT_SPELLCAST_START", u)
+                        f:RegisterUnitEvent("UNIT_SPELLCAST_STOP", u)
+                    end
+                    if inFight and C_UnitAuras.GetUnitAuraInstanceIDs then
+                        f:RegisterUnitEvent("UNIT_AURA", u)
+                        scanBuffs(u, true) -- what's already up doesn't count
+                    end
+                end
+                if class == "SHAMAN" then
                     shaman = true
                 end
             end
@@ -894,6 +1029,14 @@ FF.Init("Cooldowns", function()
             boss:RegisterEvent("UNIT_HEALTH")
         end
     end
+    FF.On("ENCOUNTER_START", function()
+        inFight = true
+        M.WatchBoss()
+    end)
+    FF.On("ENCOUNTER_END", function()
+        inFight = false
+        M.WatchBoss()
+    end)
     FF.On("PLAYER_REGEN_ENABLED", function()
         wipe(downAt)
         wipe(resAt)
@@ -1064,8 +1207,40 @@ FF.Init("Cooldowns", function()
         end
     end
 
+    -- A cooldown of mine started without a cast of that spell: Reincarnation,
+    -- or one that shares its cooldown with what I just cast. Whether it's only
+    -- the global cooldown can be trusted during this event.
+    local lastTracked -- { spell, time }
+    local function checkStarted()
+        local now = GetTime()
+        local near = lastTracked and now - lastTracked[2] < 2 and lastTracked[1]
+        myKey = myKey or FF.UnitKey("player")
+        local me = myKey and members[slot(myKey)]
+        if not me then
+            return
+        end
+        for name, ready in pairs(me.spells) do
+            if ready <= now and tracked[name] and not TOTEM_STATE[name] and name ~= near and name ~= "Soulstone Resurrection"
+                and (near or name == "Reincarnation") and known(name) then
+                local cd = C_Spell.GetSpellCooldown(mySpell(name))
+                if cd and readable(cd.isActive) and readable(cd.isOnGCD) and cd.isActive == true and cd.isOnGCD == false then
+                    local _, _, hidden = FF.SpellCooldown(mySpell(name))
+                    local left = not hidden and remaining(name) or 0
+                    if left <= 0 then
+                        left = name == "Reincarnation" and myCd(name, tracked[name]) or myCd(near, tracked[near])
+                    end
+                    castAt[name] = now
+                    record(myKey, FF.UnitIdentity("player"), { [name] = left }, nil, "player")
+                    sendUse(name, left)
+                    M.Refresh()
+                end
+            end
+        end
+    end
+
     casts:SetScript("OnEvent", function(_, event, _, a2, a3, a4)
         if event == "SPELL_UPDATE_COOLDOWN" then
+            checkStarted()
             readyTimer = readyTimer or C_Timer.NewTimer(1, checkReady)
             return
         end
@@ -1105,6 +1280,7 @@ FF.Init("Cooldowns", function()
             return
         end
         castAt[name] = GetTime()
+        lastTracked = { name, GetTime() }
         C_Timer.After(0.2, function()
             local start, duration, hidden = FF.SpellCooldown(mySpell(name))
             local rem = not hidden and start and duration > 1.5 and math.max(0, start + duration - GetTime()) or 0
