@@ -22,13 +22,22 @@ local function auraContainer(parent, unit, filter, max, size, exclude)
         c:SetFlowLayoutGrowthDirection(AnchorUtil.FlowDirection.Left, AnchorUtil.FlowDirection.Down)
         c:SetFlowLayoutMaximumLineSize(span)
         c:SetUnit(unit)
-        c.slot = c:AddAuraSlot("ff", filter, {
+        -- a group, not a slot: a slot holds one aura and isn't laid out
+        c:AddAuraGroup("ff", filter, {
             maxFrameCount = max,
             candidateFilters = exclude and next(exclude) and { excludeSpellIDs = exclude } or nil,
+            layout = { elementWidth = size, elementHeight = size },
             initializeFrame = function(button)
-                if button.SetSize then
-                    button:SetSize(size, size)
-                end
+                button:SetSize(size, size)
+                local icon = button:CreateTexture(nil, "ARTWORK")
+                icon:SetAllPoints()
+                icon:SetTexCoord(0.08, 0.92, 0.08, 0.92)
+                button:SetIcon(icon)
+                local stacks = button:CreateFontString(nil, "OVERLAY")
+                stacks:SetFontObject(FF.Fonts.outline)
+                stacks:SetPoint("BOTTOMRIGHT", 2, -2)
+                pcall(button.SetApplicationCount, button, stacks, {})
+                pcall(button.EnableMouse, button, false) -- clicks go to the frame
             end,
         })
     end)
@@ -408,6 +417,9 @@ FF.Init("CoTank", function()
         end
         if not unit then
             paint(fixedColour())
+            btn.health:SetValue(0) -- unlocked with nobody to show
+            btn.power:SetValue(0)
+            btn.pct:SetText("")
             return
         end
         local cur, max = UnitHealth(unit), UnitHealthMax(unit)
@@ -746,6 +758,9 @@ FF.Init("CoTank", function()
             end
         end
 
+        -- still before lockdown, so the real co-tank can take the frame back
+        FF.On("PLAYER_REGEN_DISABLED", stop)
+
         function M.Preview()
             if sample then
                 stop()
@@ -771,13 +786,14 @@ FF.Init("CoTank", function()
 
     FF.Settings("CoTank", function(L)
         L:Header("When to show")
-        L:Toggle("Only when I'm a tank", db, "onlyWhenTank", { onChange = assign })
+        L:Toggle("Only when I'm a tank", db, "onlyWhenTank", { onChange = assign,
+            tip = "You count as a tank with the Tank role or as one of the raid's Main Tanks" })
         L:Buttons({ { "Unlock / lock frame", toggleLock } })
 
         L:Header("Which tank")
         L:Input("Pinned tank (name)", db, "pick", { width = 160, onChange = assign,
             get = function() return FF.BareKey(db.pick) or "" end, -- stored as a character key
-            set = function(v) db.pick = FF.Key(v) or "" end,
+            set = function(v) db.pick = FF.CanonicalKey(FF.Key(v)) or "" end, -- a first name is enough
             tip = "Empty = automatic: the raid's Main Tank first, then anyone with the Tank role. Changes wait until combat ends." })
         L:Buttons({
             { "Use my target", function() pickTarget() L:Refresh() end, "Pin the player you have targeted" },
@@ -803,7 +819,7 @@ FF.Init("CoTank", function()
         L:Slider("Resource bar height", db, "powerHeight", 2, 12, 1, { dep = function() return db.showPower end, onChange = refresh, indent = 12 })
         L:Select("Health colour", db, "colorBy", { { "class", "Class colour" }, { "health", "By HP value" }, { "custom", "Single colour" } },
             { onChange = refresh, tip = "By HP value: green when full, yellow at half, red when low" })
-        L:Color("Colour", db, "healthColor", { r = 0.3, g = 0.8, b = 0.3 }, { dep = function() return db.colorBy == "custom" end, onChange = refresh, indent = 12 })
+        L:Color("Colour", db, "healthColor", { r = 0.3, g = 0.8, b = 0.3 }, { dep = function() return db.colorBy == "custom", "Set Health colour to Single colour first." end, onChange = refresh, indent = 12 })
         L:Toggle("Show nicknames", db, "nicknames", { onChange = assign, tip = "From the Nicknames module" })
         L:Toggle("Debuffs", db, "debuffs", { onChange = refresh })
         L:Select("Debuffs to show", db, "debuffFilter", { { "HARMFUL", "All debuffs" }, { "HARMFUL|RAID", "Only ones I can dispel" } },
@@ -814,9 +830,10 @@ FF.Init("CoTank", function()
             { dep = deb, onChange = refresh, indent = 12 })
         L:Slider("Debuffs shown", db, "debuffCount", 1, MAX_AURAS, 1, { dep = deb, onChange = refresh, indent = 12,
             tip = "Game-rendered debuffs pick this up after a reload" })
-        L:Slider("Debuff size", db, "debuffSize", 8, 32, 1, { dep = deb, onChange = refresh, indent = 12 })
+        L:Slider("Debuff size", db, "debuffSize", 8, 32, 1, { dep = deb, onChange = refresh, indent = 12,
+            tip = "Game-rendered debuffs pick this up after a reload" })
         L:Input("Hide these debuffs (spell IDs)", db, "hideDebuffs", { dep = deb, indent = 12, width = 200, onChange = refresh,
-            tip = "Comma separated spell IDs. Game-rendered debuffs pick this up after a reload." })
+            tip = "Comma separated spell IDs. The game only lets add-ons hide some debuffs on other players. Takes a reload." })
 
     end)
 

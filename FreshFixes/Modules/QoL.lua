@@ -28,6 +28,25 @@ FF.Init("QoL", function()
         repairSummary = false, sellSummary = false,
     })
 
+    -- Force a game setting while `on`, and put the player's own value back after
+    db.oldCVars = db.oldCVars or {}
+    function M.ForceCVar(cvar, on, value)
+        local ok, now = pcall(C_CVar.GetCVar, cvar)
+        if not ok or now == nil then
+            return
+        end
+        if on then
+            if db.oldCVars[cvar] == nil then
+                -- already forced by an older version: the game's default instead
+                db.oldCVars[cvar] = now ~= tostring(value) and now or C_CVar.GetCVarDefault(cvar) or now
+            end
+            pcall(C_CVar.SetCVar, cvar, tostring(value))
+        elseif db.oldCVars[cvar] ~= nil then
+            pcall(C_CVar.SetCVar, cvar, db.oldCVars[cvar])
+            db.oldCVars[cvar] = nil
+        end
+    end
+
     local numSlots, useItem = C_Container.GetContainerNumSlots, C_Container.UseContainerItem
 
     local function slotInfo(bag, slot)
@@ -238,7 +257,11 @@ FF.Init("QoL", function()
     end)
 
     on("PLAYER_DEAD", function() return db.autoReleasePvP end, function()
-        if db.autoReleasePvP and not (HasSoulstone and HasSoulstone()) then
+        local canRes = false -- soulstone, Reincarnation
+        for _, o in ipairs(C_DeathInfo.GetSelfResurrectOptions() or {}) do
+            canRes = canRes or o.canUse
+        end
+        if db.autoReleasePvP and not canRes then
             local _, instanceType = IsInInstance()
             if instanceType == "pvp" then
                 C_Timer.After(0.5, function()
@@ -264,7 +287,7 @@ FF.Init("QoL", function()
             return
         end
         local fromPlayer = UnitIsPlayer("npc")
-        if FF.readable(fromPlayer) and fromPlayer and not FF.IsFriendOrGuild(UnitName("npc")) then
+        if FF.readable(fromPlayer) and fromPlayer and not FF.IsFriendOrGuild((FF.UnitIdentity("npc"))) then
             return
         end
         if QuestGetAutoAccept and QuestGetAutoAccept() then
@@ -284,7 +307,8 @@ FF.Init("QoL", function()
         end
     end)
     on("QUEST_COMPLETE", function() return db.autoQuests end, function()
-        if db.autoQuests and not IsShiftKeyDown() and GetNumQuestChoices() <= 1 then
+        if db.autoQuests and not IsShiftKeyDown() and GetNumQuestChoices() <= 1
+            and not (GetQuestMoneyToGet and GetQuestMoneyToGet() > 0) then
             GetQuestReward(GetNumQuestChoices())
         end
     end)
@@ -294,15 +318,17 @@ FF.Init("QoL", function()
         end
         if db.autoQuests then
             for _, q in ipairs(Gossip.GetActiveQuests and Gossip.GetActiveQuests() or {}) do
-                if q.isComplete then
+                if q.isComplete and not q.repeatable then -- repeatable: may cost items, your call
                     Gossip.SelectActiveQuest(q.questID)
                     return
                 end
             end
             local available = Gossip.GetAvailableQuests and Gossip.GetAvailableQuests() or {}
-            if available[1] then
-                Gossip.SelectAvailableQuest(available[1].questID)
-                return
+            for _, q in ipairs(available) do
+                if not q.repeatable and not q.isIgnored then
+                    Gossip.SelectAvailableQuest(q.questID)
+                    return
+                end
             end
         end
         -- Never in dungeons/raids: a lone gossip option there often starts a
@@ -336,9 +362,7 @@ FF.Init("QoL", function()
     end
 
     local function applyGlow()
-        if db.noScreenGlow then
-            SetCVar("ffxGlow", 0)
-        end
+        M.ForceCVar("ffxGlow", db.noScreenGlow, 0)
     end
 
     -- Forever's bar is MainActionBar; the game re-shows its EndCaps from
@@ -378,7 +402,7 @@ FF.Init("QoL", function()
         end
         M.deleteHooked = true
         hooksecurefunc("StaticPopup_Show", function(which)
-            if which ~= "DELETE_GOOD_ITEM" or not db.easyDelete then
+            if (which ~= "DELETE_GOOD_ITEM" and which ~= "DELETE_GOOD_QUEST_ITEM") or not db.easyDelete then
                 return
             end
             local dialog = StaticPopup_FindVisible(which)

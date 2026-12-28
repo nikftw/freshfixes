@@ -102,7 +102,7 @@ FF.Init("QoL", function()
     M.On("QUEST_DETAIL", function() return db.blockSharedQuests end, function()
         local fromPlayer = UnitIsPlayer("npc")
         if db.blockSharedQuests and readable(fromPlayer) and fromPlayer
-            and not FF.IsFriendOrGuild(UnitName("npc")) then
+            and not FF.IsFriendOrGuild((FF.UnitIdentity("npc"))) then
             DeclineQuest()
         end
     end)
@@ -150,6 +150,9 @@ FF.Init("QoL", function()
     local function hideForever(region)
         if region then
             region:SetAlpha(0)
+            if region.EnableMouse then
+                region:EnableMouse(false) -- shown again by the game: at least not clickable
+            end
             if region.Hide then
                 region:Hide()
             end
@@ -173,6 +176,9 @@ FF.Init("QoL", function()
         if db.noHitIndicators then
             hideForever(PlayerHitIndicator)
             hideForever(PetHitIndicator)
+            if PetHitIndicator and PetHitIndicator.Show then
+                hooksecurefunc(PetHitIndicator, "Show", PetHitIndicator.Hide)
+            end
             local hit = PlayerFrame and PlayerFrame.PlayerFrameContent
                 and PlayerFrame.PlayerFrameContent.PlayerFrameContentMain
                 and PlayerFrame.PlayerFrameContent.PlayerFrameContentMain.HitIndicator
@@ -180,7 +186,7 @@ FF.Init("QoL", function()
         end
         if db.hideCleanupButtons then
             hideForever(BagItemAutoSortButton)
-            hideForever(BankItemAutoSortButton)
+            hideForever(BankPanel and BankPanel.AutoSortButton)
         end
         applyButtonText()
     end
@@ -208,7 +214,7 @@ FF.Init("QoL", function()
             return
         end
         local _, unit = tip:GetUnit()
-        if not unit or not readable(unit) then
+        if not readable(unit) or not unit then
             return
         end
         -- Unit APIs can return secret values here (e.g. mouseover units in
@@ -246,19 +252,24 @@ FF.Init("QoL", function()
     -- System
     ---------------------------------------------------------------------------
     local function applySystem()
-        if db.noScreenEffects then
-            SetCVar("ffxDeath", 0)
-            SetCVar("ffxNether", 0)
-            pcall(SetCVar, "ffxVenari", 0)
+        for _, cvar in ipairs({ "ffxDeath", "ffxNether", "ffxVenari" }) do
+            M.ForceCVar(cvar, db.noScreenEffects, 0)
         end
-        if db.keepAudioSynced then
-            SetCVar("Sound_OutputDriverIndex", "0")
-        end
+        M.ForceCVar("Sound_OutputDriverIndex", db.keepAudioSynced, 0)
         for id in pairs(db.mute) do
             if MuteSoundFile then
                 MuteSoundFile(id)
             end
         end
+    end
+
+    local function applyPlates()
+        if not InCombatLockdown() then
+            M.ForceCVar("nameplateShowEnemies", db.combatPlates, 0)
+        end
+    end
+    local function applyRest()
+        M.ForceCVar("Sound_EnableEmoteSounds", db.quietRestedEmotes, IsResting() and 0 or 1)
     end
 
     M.On("PLAYER_REGEN_DISABLED", function() return db.combatPlates end, function()
@@ -366,14 +377,15 @@ FF.Init("QoL", function()
         local list, count = {}, GetNumTrainerServices() or 0
         for i = 1, count do
             local name, kind = serviceInfo(i)
-            local cost = GetTrainerServiceCost(i)
+            local cost, isProfession = GetTrainerServiceCost(i)
             if not (readable(cost) and type(cost) == "number") then
                 cost = 0
             end
             local level = select(4, GetTrainerServiceInfo(i))
             local open = kind == "available" or (kind == nil and readable(level) and type(level) == "number"
                 and level > 0 and level <= (UnitLevel("player") or 0))
-            if name and open and cost <= money then
+            -- a profession fills one of your two slots: the game asks first, so skip it
+            if name and open and not isProfession and cost <= money then
                 list[#list + 1] = { index = i, name = name, cost = cost }
             end
         end
@@ -398,7 +410,9 @@ FF.Init("QoL", function()
         local frame = ClassTrainerFrame
         local train = ClassTrainerTrainButton or (frame and frame.TrainButton)
         local b = frame and frame.ffTrainAll
-        if not db.trainAll or not frame or not train then
+        -- pet skills cost training points, not gold: no button there
+        local pet = C_Trainer and C_Trainer.GetTrainerType and C_Trainer.GetTrainerType() == Enum.TrainerType.Pet
+        if not db.trainAll or not frame or not train or pet then
             if b then
                 b:Hide()
             end
@@ -439,6 +453,8 @@ FF.Init("QoL", function()
     FF.On("FF_READY", function()
         applyFrames()
         applySystem()
+        applyPlates()
+        applyRest()
         hookMovies()
         hookTalkingHead()
         hookTrainer()
@@ -483,8 +499,8 @@ FF.Init("QoL", function()
         T("Pre-fill DELETE when destroying items", mdb, "easyDelete")
 
         L:Header("Quests and NPCs")
-        T("Auto accept and turn in quests", mdb, "autoQuests", nil, "Hold Shift to skip")
-        T("Skip single-option gossip", mdb, "skipGossip")
+        T("Auto accept and turn in quests", mdb, "autoQuests", nil, "Hold Shift to skip. Repeatable quests and quests that cost gold are left to you.")
+        T("Skip single-option gossip", mdb, "skipGossip", nil, "Hold Shift to skip. Never in dungeons and raids.")
 
         L:Header("Invites and requests")
         T("Decline duels (except friends/guild)", mdb, "declineDuels")
@@ -492,7 +508,7 @@ FF.Init("QoL", function()
         T("Decline guild invites", mdb, "declineGuildInvites")
         T("Accept invites from friends/guild", mdb, "acceptGroupInvites")
         T("Block party invites from everyone else", db, "blockPartyInvites")
-        T("Block Battle.net friend requests", db, "blockFriendRequests")
+        T("Block Battle.net friend requests", db, "blockFriendRequests", nil, "Declines every open request when a new one comes in")
         T("Block shared quests from strangers", db, "blockSharedQuests")
 
         L:Header("Whisper invites")
@@ -521,20 +537,27 @@ FF.Init("QoL", function()
             fmt = function(v) return v and tostring(v) or "game" end })
 
         L:Header("Tooltip")
-        T("Show guild rank", db, "tipGuildRank")
+        T("Show guild rank", db, "tipGuildRank", nil, "Members of your own guild")
         T("Show the unit's target", db, "tipTarget")
         T("Hide world units in combat", db, "tipHideInCombat", nil, "Hold Shift to show them")
 
         L:Header("Camera and graphics")
-        T("Disable screen glow", mdb, "noScreenGlow", main.applyGlow)
-        T("No death screen effects", db, "noScreenEffects", applySystem)
-        T("Enemy nameplates only in combat", db, "combatPlates")
-        L:Slider("Weather density", db, "weather", 0, 3, 1, { onChange = applyFonts,
+        -- the Graphics module sets these after us: say so instead of showing a lie
+        local function free(cvar)
+            return function()
+                local g = FF.modules.Graphics
+                return not (g and g.loaded and g.Manages and g.Manages(cvar)), "The Graphics page sets this one."
+            end
+        end
+        L:Toggle("Disable screen glow", mdb, "noScreenGlow", { dep = free("ffxGlow"), onChange = main.applyGlow })
+        L:Toggle("No death screen effects", db, "noScreenEffects", { dep = free("ffxDeath"), onChange = applySystem })
+        T("Enemy nameplates only in combat", db, "combatPlates", applyPlates)
+        L:Slider("Weather density", db, "weather", 0, 3, 1, { dep = free("weatherDensity"), onChange = applyFonts,
             fmt = function(v) return v and tostring(v) or "game" end })
         T("Escape skips cinematics instantly", db, "fasterMovieSkip")
 
         L:Header("Sound")
-        T("Silence emote sounds while resting", db, "quietRestedEmotes")
+        T("Silence emote sounds while resting", db, "quietRestedEmotes", applyRest)
         T("Keep audio on the system output device", db, "keepAudioSynced", applySystem)
         L:Input("Muted sound file IDs", db, "_mute", {
             lines = 2,

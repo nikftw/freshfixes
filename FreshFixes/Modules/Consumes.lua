@@ -125,7 +125,7 @@ FF.Init("Consumes", function()
         { "Swiftstrike Steak", 250072 },
         { "Jungle Stew", 12212 },
         { "Tender Wolf Steak", 18045 },
-        { "Dirge's Kickin' Chimaerok Chops", 21023 },
+        { "Dirge's Kickin' Chimaerok Chops", 21023, 25661 },
         { "Savory Turtle Stew", 250068 },
         { "Clam Linguine", 250081 },
         { "Lobster Stew", 13933 },
@@ -137,8 +137,8 @@ FF.Init("Consumes", function()
         { "Prehistoric Pulled Raptor", 250075 },
         { "Soaring Pamplona", 250066 },
         { "Runn Tum Tuber Surprise", 18254 },
-        { "Blessed Sunfruit", 13810 },
-        { "Blessed Sunfruit Juice", 13813 },
+        { "Blessed Sunfruit", 13810, 18125 },
+        { "Blessed Sunfruit Juice", 13813, 18141 },
         "weapon",
         { "Elemental Sharpening Stone", 18262 },
         { "Dense Sharpening Stone", 12404 },
@@ -228,6 +228,7 @@ FF.Init("Consumes", function()
         oil = { "weapon", "Brilliant Wizard Oil", "Wizard Oil" },
         healOil = { "weapon", "Brilliant Wizard Oil", "Wizard Oil", "Brilliant Mana Oil", "Lesser Mana Oil" },
         ap = { "buff", "Juju Might", "Winterfall Firewater", "Distilled Firewater" },
+        roids = { "buff", "R.O.I.D.S." },
         scorpok = { "buff", "Ground Scorpok Assay" },
         cortex = { "buff", "Cerebral Cortex Compound" },
     }
@@ -378,10 +379,10 @@ FF.Init("Consumes", function()
 
     -- Raid buffs: buff names (any rank/group version) -> provider class
     local RAID_BUFFS = {
-        { class = "MAGE", label = "Intellect", names = { "arcane intellect", "arcane brilliance" } },
+        { class = "MAGE", label = "Intellect", skip = { WARRIOR = true, ROGUE = true }, names = { "arcane intellect", "arcane brilliance" } },
         { class = "PRIEST", label = "Stamina", names = { "power word: fortitude", "prayer of fortitude" } },
         { class = "DRUID", label = "Mark of the Wild", names = { "mark of the wild", "gift of the wild" } },
-        { class = "WARRIOR", label = "Battle Shout", names = { "battle shout" } },
+        { class = "WARRIOR", label = "Battle Shout", skip = { MAGE = true, WARLOCK = true, PRIEST = true }, names = { "battle shout" } },
     }
 
     local HEALTHSTONES = { 5512, 19004, 19005, 5511, 19006, 19007, 5509, 19008, 19009, 5510, 19010, 19011, 9421, 19012, 19013 }
@@ -653,6 +654,14 @@ FF.Init("Consumes", function()
         end
     end
 
+    -- Seconds until a buff next needs another look (none of this has events)
+    local nextLook
+    local function lookIn(sec)
+        if sec > 0 and (not nextLook or sec < nextLook) then
+            nextLook = sec
+        end
+    end
+
     -- auras = { { id, name (lower), icon, left (seconds or nil) } }
     local function buffState(s, auras, minLeft)
         local state
@@ -673,6 +682,9 @@ FF.Init("Consumes", function()
                 if a.left and a.left < minLeft then
                     state = state or "exp"
                 else
+                    if a.left then
+                        lookIn(a.left - minLeft + 1)
+                    end
                     return "ok"
                 end
             end
@@ -692,6 +704,7 @@ FF.Init("Consumes", function()
         end
         local auras, buffNames = {}, {}
         local now, minLeft = GetTime(), db.minMinutes * 60
+        nextLook = nil
         for i = 1, 60 do
             local a = C_UnitAuras.GetAuraDataByIndex("player", i, "HELPFUL")
             if not a then
@@ -713,7 +726,7 @@ FF.Init("Consumes", function()
             local function temp(slot)
                 local ok, info = pcall(P.GetTemporaryEnchantmentInfo, slot)
                 if ok and type(info) == "table" then
-                    return true, info.remainingTimeMs
+                    return true, info.hasExpirationTime and info.remainingTimeMs or nil
                 end
                 return false
             end
@@ -739,7 +752,16 @@ FF.Init("Consumes", function()
                     has, expires = oh, ohExpires
                 end
                 if readable(has) and has then
-                    st = (readable(expires) and expires and expires / 1000 < minLeft) and "exp" or "ok"
+                    st = "ok"
+                    if readable(expires) and expires then
+                        local left = expires / 1000
+                        if left < minLeft then
+                            st = "exp"
+                            lookIn(left + 1) -- gone
+                        else
+                            lookIn(left - minLeft + 1)
+                        end
+                    end
                 end
             else -- carry
                 for _, id in ipairs(s.items) do
@@ -770,7 +792,7 @@ FF.Init("Consumes", function()
         end
         local missingBuffs = {}
         for _, b in ipairs(RAID_BUFFS) do
-            if groupHasClass(b.class) then
+            if groupHasClass(b.class) and not (b.skip and b.skip[select(2, UnitClass("player"))]) then
                 local found = false
                 for _, n in ipairs(b.names) do
                     if buffNames[n] then
@@ -967,6 +989,8 @@ FF.Init("Consumes", function()
         bar:SetShown(n > 0 or unlocked)
     end
 
+    local lookTimer
+    local refreshAlways
     local function hideBar()
         if bar and not InCombatLockdown() and not pv.on and db.barLocked then
             bar:Hide()
@@ -977,6 +1001,16 @@ FF.Init("Consumes", function()
         local has, expiring, missingBuffs, low, states = M.Scan()
         if not has then
             return
+        end
+        if lookTimer then
+            lookTimer:Cancel()
+            lookTimer = nil
+        end
+        if nextLook and db.bar then
+            lookTimer = C_Timer.NewTimer(nextLook, function()
+                lookTimer = nil
+                refreshAlways()
+            end)
         end
         local list = problems(states, missingBuffs, low)
         showBar(states)
@@ -1060,7 +1094,9 @@ FF.Init("Consumes", function()
                 end
             end
         end
-        for _, r in pairs(pv.on and pv.reports or reports) do
+        local counted = 0
+        for key, r in pairs(pv.on and pv.reports or reports) do
+            counted = counted + 1
             r.missing = 0
             for _, cat in ipairs(cats) do
                 if not r.have:find(cat.flag, 1, true) then
@@ -1098,7 +1134,7 @@ FF.Init("Consumes", function()
                 badges = badges,
             }
         end
-        win.title:SetText(("Raid Consumes  %s%d reports, %d missing something|r"):format(FF.Hex(FF.C.muted), #list, short))
+        win.title:SetText(("Raid Consumes  %s%d reports, %d missing something|r"):format(FF.Hex(FF.C.muted), counted, short))
         win:SetRows(rows)
     end
 
@@ -1108,6 +1144,7 @@ FF.Init("Consumes", function()
             win.rightWidth = 52
         end
         win:Show()
+        wipe(reports) -- people who left, or can't answer now
         report(true)
         if IsInGroup() then
             FF.Send("C", "Q", "GROUP")
@@ -1142,7 +1179,7 @@ FF.Init("Consumes", function()
     end)
 
     local watcher, pendingRefresh
-    local function refreshAlways()
+    function refreshAlways()
         pendingRefresh = false
         if not db.bar or InCombatLockdown() then
             return
@@ -1175,16 +1212,23 @@ FF.Init("Consumes", function()
                     C_Timer.After(1, refreshAlways)
                 end
             end)
-            for _, ev in ipairs({ "BAG_UPDATE_DELAYED", "UNIT_AURA", "PLAYER_REGEN_ENABLED", "PLAYER_ENTERING_WORLD" }) do
+            for _, ev in ipairs({ "BAG_UPDATE_DELAYED", "UNIT_AURA", "PLAYER_REGEN_ENABLED", "PLAYER_ENTERING_WORLD",
+                "WEAPON_ENCHANT_CHANGED" }) do
                 watcher:RegisterEvent(ev)
             end
             refreshAlways()
         elseif watcher then
             watcher:UnregisterAllEvents()
+            db.barLocked = true
             hideBar()
         end
     end
     M.Listen = listen
+    FF.On("PLAYER_REGEN_ENABLED", function()
+        if not db.bar then
+            hideBar() -- turned off in combat
+        end
+    end)
 
     -- Settings button: unlock shows the bar (empty if need be) with a drag handle
     function M.ToggleBarLock()
@@ -1210,8 +1254,10 @@ FF.Init("Consumes", function()
             if not InCombatLockdown() then
                 showBar(pv.states) -- settings changed during the preview: redraw it
             end
-        elseif bar and bar:IsShown() and not InCombatLockdown() then
+        elseif db.bar and not db.barLocked then
             check(true)
+        elseif db.bar then
+            refreshAlways()
         end
     end
     FF.On("FF_READY", listen)
@@ -2184,16 +2230,16 @@ FF.Init("Consumes", function()
         L:HeaderButton("Unlock / lock bar", function() M.ToggleBarLock() end,
             "Shows the bar so you can drag it where you want it. Its buttons can't be used while unlocked.", { dep = onBar })
         L:Toggle("Show the consumables bar", db, "bar", { onChange = relisten,
-            tip = "A bar with a button for each consumable on your list that you carry. Click one to use it." })
+            tip = "One button per line of your list: the first item in it that you carry. Click it to use it." })
         L:Where("Show the bar", db.barOff, { width = 220, dep = onBar, sections = FF.WHERE_PLACES,
             onChange = function() M.WhereChanged() end,
             tip = "Where the bar shows, out of combat." })
         L:Select("Buffs already up", db, "barActive", { { "hide", "Hide their button" }, { "grey", "Grey out with a tick" } },
             { width = 220, dep = onBar, onChange = redraw,
             tip = "What happens to the button of a buff you already have. It comes back when the buff is about to run out." })
-        L:Slider("Buff is running out under", db, "minMinutes", 0, 30, 1, { width = W, dep = onBar, onChange = redraw,
+        L:Slider("Buff is running out under", db, "minMinutes", 0, 30, 1, { width = W, onChange = redraw,
             fmt = function(v) return v .. " min" end,
-            tip = "A buff with less time left than this gets its button back, so you can refresh it in time." })
+            tip = "A buff with less time left than this gets its button back, so you can refresh it in time. Raid check reports use it too. Food and rum last 15 minutes: keep it below that." })
 
         L:Header("Icon")
         L:Slider("Icon size", db, "barSize", 20, 64, 2, { width = W, dep = onBar, onChange = redraw, fmt = px,
@@ -2274,6 +2320,11 @@ FF.Init("Consumes", function()
                 end
                 local list = editList(spec)
                 local line = type(add.line) == "number" and list[add.line]
+                local kind = TYPES[line and line.t or tostring(add.line):match("^new:(%a+)$") or "elixir"]
+                if add.kind == "buff" and kind and (kind.kind == "weapon" or kind.kind == "offhand" or kind.kind == "carry") then
+                    FF.print("That line checks your weapon or bags, not buffs: add an item to it instead.")
+                    return
+                end
                 if not line then
                     line = { t = tostring(add.line):match("^new:(%a+)$") or "elixir", items = {} }
                     list[#list + 1] = line

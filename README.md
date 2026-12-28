@@ -19,9 +19,9 @@ Or from this repo: `python tools/sync.py` mirrors into that path. `/ff` opens se
 | **General** | Setting profiles (export/import/share), a "Check raid gear" button (`/ff gear`) that inspects your raid or party for missing enchants and empty slots, guild roster export. |
 | **Nicknames** | Guild-shared nicknames on raid frames, groups, and tooltips. |
 | **Group Setup** | Import/apply raid layouts, auto-assist, and always-mark players. |
-| **Consumes** | Flask/food/weapon buff check on ready check; reports to the lead. |
+| **Consumes** | Checks your buffs, weapon and bags against a list per spec, on ready checks and on a click-to-use bar; reports to the lead. |
 | **Protection Potions** | Click-to-use bar of the protection potions you carry (Greater, Frozen Rune, lesser): counts, cooldowns, absorb left. `/ff prot` unlocks it. |
-| **Raid Cooldowns** | Raid cooldown tracking and request alerts. Shared between Fresh Fixes users (all versions), also reads oRA3 and ForeverCDs cooldown messages and casts seen from players with no add-on. LibOpenRaid, MRT and NovaRaidCompanion are not supported (no Forever builds / compressed formats). |
+| **Raid Cooldowns** | Raid cooldown tracking and request alerts. Shared between Fresh Fixes users (all versions), also reads ForeverCDs cooldown messages and casts seen from players with no add-on. In boss fights, where the game blocks add-on messages, Rebirth, Reincarnation and big defensives are worked out from what stays visible. |
 | **Quality of Life** | Auto-repair, sell junk, faster loot, invite filters, and other Leatrix-style tweaks. |
 | **Map** | Unexplored tint, map icons, scale/fade, and unlocking the world map. |
 | **Graphics** | Visibility-focused graphics presets and CVars (camera, sparkles, self-highlight, and more). |

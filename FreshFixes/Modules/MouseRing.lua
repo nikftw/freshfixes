@@ -310,7 +310,7 @@ FF.Init("MouseRing", function()
                         if readable(active) and active ~= nil then
                             if active and not onGCD and drawHidden(f, id, true) then
                                 f.activeUntil = math.huge
-                            elseif not active then
+                            elseif not active or onGCD then -- ready, or only the global cooldown
                                 f.cd:Clear()
                                 f.activeUntil = 0
                             end
@@ -451,16 +451,20 @@ FF.Init("MouseRing", function()
     ---------------------------------------------------------------------------
     local checks = {}
     local function inRange(spell)
-        if not UnitExists("target") or not UnitCanAttack("player", "target") or UnitIsDead("target") then
+        if not UnitExists("target") or UnitIsDead("target") then
+            return true
+        end
+        if (type(spell) == "string" and spell ~= "") or type(spell) == "number" then
+            -- also friendly targets (a heal); nil = can't be cast on them at all
+            local r = C_Spell.IsSpellInRange(tonumber(spell) or spell, "target")
+            return not readable(r) or r ~= false
+        end
+        if not UnitCanAttack("player", "target") then
             return true
         end
         wipe(checks)
-        if (type(spell) == "string" and spell ~= "") or type(spell) == "number" then
-            checks[1] = tonumber(spell) or spell
-        else
-            checks[1] = MELEE_SPELLS[myClass] and spellName(MELEE_SPELLS[myClass]) or nil
-            checks[#checks + 1] = spellName(AUTO_ATTACK)
-        end
+        checks[1] = MELEE_SPELLS[myClass] and spellName(MELEE_SPELLS[myClass]) or nil
+        checks[#checks + 1] = spellName(AUTO_ATTACK)
         for _, s in ipairs(checks) do
             local r = C_Spell.IsSpellInRange(s, "target")
             if readable(r) and r ~= nil then
@@ -560,7 +564,11 @@ FF.Init("MouseRing", function()
     local listenRings -- set up below (needs update itself)
     local function update()
         listenRings()
-        local show = db.enabled and (preview or not (db.hideAFK and UnitIsAFK("player"))
+        local afk = db.hideAFK and UnitIsAFK("player")
+        if not readable(afk) then
+            afk = false -- hidden from add-ons in dungeons and raids
+        end
+        local show = db.enabled and (preview or not afk
             and not (db.hideMounted and IsMounted()))
         if show then
             local inCombat = UnitAffectingCombat("player")
@@ -685,7 +693,7 @@ FF.Init("MouseRing", function()
                 any = any or r.enabled
             end
             if not (db.enabled and any) then
-                FF.print("Mouse rings: nothing to preview - turn on Enabled and add a ring, the centre dot or the trail.")
+                FF.print("Mouse rings: nothing to preview - add a ring, the centre dot or the trail first (and /ff ring if the rings are off).")
                 return
             end
             preview = true
@@ -707,6 +715,20 @@ FF.Init("MouseRing", function()
         local function rebuild()
             FF.RebuildSettings("MouseRing")
         end
+        -- frames belong to a position in the list: drop timers of what was there
+        local function resetTimers()
+            for _, f in pairs(frames) do
+                f.cd:Clear()
+                f.activeUntil, f.pvNext = 0, nil
+            end
+        end
+
+        if not db.enabled then -- turned off with /ff ring
+            L:Toggle("Mouse rings on", db, "enabled", { onChange = function()
+                update()
+                rebuild()
+            end })
+        end
 
         L:Header("Rings")
         L:Desc("Add as many rings as you like. Rings sit on top of each other around the cursor - use different sizes to nest them.")
@@ -723,6 +745,7 @@ FF.Init("MouseRing", function()
             L:Toggle("Enabled", r, "enabled", { dep = on, onChange = update })
             L:Input("Name", r, "name", { dep = live, onChange = rebuild })
             L:Select("Shows", r, "kind", KINDS, { dep = live, onChange = function()
+                resetTimers()
                 update()
                 rebuild()
             end })
@@ -759,12 +782,14 @@ FF.Init("MouseRing", function()
                 { "Move up", function()
                     if i > 1 then
                         db.rings[i], db.rings[i - 1] = db.rings[i - 1], db.rings[i]
+                        resetTimers()
                         update()
                         rebuild()
                     end
                 end },
                 { "Remove ring", function()
                     table.remove(db.rings, i)
+                    resetTimers()
                     update()
                     rebuild()
                 end },
@@ -773,7 +798,8 @@ FF.Init("MouseRing", function()
 
         L:Header("Hiding")
         L:Toggle("Hide while right-click is held", db, "hideRightClick", { dep = on, tip = "While turning the camera" })
-        L:Toggle("Hide while away (AFK)", db, "hideAFK", { dep = on, onChange = update })
+        L:Toggle("Hide while away (AFK)", db, "hideAFK", { dep = on, onChange = update,
+            tip = "Not in dungeons and raids, where the game may hide this from add-ons" })
         L:Toggle("Hide while mounted", db, "hideMounted", { dep = on, onChange = update })
         L:Toggle("Fade when the cursor is still", db, "fadeIdle", { dep = on })
         L:Slider("Fade after", db, "fadeDelay", 0.5, 10, 0.5, { dep = dep(function() return db.fadeIdle end), indent = 12,
@@ -804,6 +830,7 @@ FF.Init("MouseRing", function()
     FF.Command("ring", function()
         db.enabled = not db.enabled
         update()
+        FF.RebuildSettings("MouseRing")
         FF.print("Mouse rings", db.enabled and "on" or "off")
     end, "turn the mouse rings on/off")
 end)

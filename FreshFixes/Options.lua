@@ -246,7 +246,7 @@ local function search(query)
         for k, tab in ipairs(page.tabs) do
             for _, l in ipairs(tab.layout.labels) do
                 local t = plain(l.text)
-                if t:lower():find(query, 1, true) then
+                if t ~= "Module is off" and t:lower():find(query, 1, true) then
                     found[#found + 1] = { key = e.key, title = e.title .. (l.header and not l.isHeader and ("  >  " .. l.header) or ""),
                         text = t, y = l.y, tab = k }
                 end

@@ -116,8 +116,8 @@ FF.Init("Profiles", function()
                 end
             end
         end
-        if not final and (loading or found == 0) then
-            return
+        if found == 0 and unit ~= "player" or loading and not final then
+            return -- nothing at all: their gear hasn't arrived, not a naked player
         end
         r.ilvl = itemLevel(unit)
         return r
@@ -211,6 +211,7 @@ FF.Init("Profiles", function()
         if pending ~= p then
             return
         end
+        p.unit = unitFor(p.m) or p.unit -- the roster may have moved
         local r = scan(p.unit, p.m.class, tries >= 4)
         if r then
             p.m.r, p.m.status = r, "done"
@@ -261,10 +262,8 @@ FF.Init("Profiles", function()
             wasCombat = combat
             refresh()
         end
-        if combat then
-            return
-        end
-        if blizzardInspecting() then
+        if combat or blizzardInspecting() then
+            deadline = deadline + TICK -- paused: doesn't use up the time
             return
         end
         if pending then
@@ -330,7 +329,7 @@ FF.Init("Profiles", function()
             return C_Item.GetItemIconByID(id) or 134400
         end
         if emptyIcon[slot] == nil then
-            local _, tex = GetInventorySlotInfo(SLOT_KEY[slot])
+            local _, tex = C_PaperDollInfo.GetInventorySlotInfo(SLOT_KEY[slot])
             emptyIcon[slot] = tex or 134400
         end
         return emptyIcon[slot]

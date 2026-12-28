@@ -59,16 +59,20 @@ FF.Init("ProtPots", function()
     end
     local spellOf = {} -- [itemID] = buff spell ID (read out of combat)
     local function buffSpell(id)
-        if spellOf[id] == nil then
+        if not spellOf[id] then -- nothing yet while the item is still loading
             local ok, _, sid = pcall(getItemSpell, id)
-            spellOf[id] = ok and readable(sid) and sid or false
+            spellOf[id] = ok and readable(sid) and sid or nil
         end
-        return spellOf[id] or nil
+        return spellOf[id]
     end
 
     local bar, preview
+    local fighting -- the drag cover is put away for the fight
+    local function unlocked()
+        return not db.locked and not fighting
+    end
     local function shown()
-        return preview or not db.locked or FF.ShowsHere(db.where)
+        return preview or unlocked() or FF.ShowsHere(db.where)
     end
 
     local function makeButton(i)
@@ -221,12 +225,12 @@ FF.Init("ProtPots", function()
             bar.buttons[i]:Hide()
             bar.buttons[i].itemID = nil
         end
-        local slots = math.max(n, db.locked and 0 or 4)
+        local slots = math.max(n, unlocked() and 4 or 0)
         local long = math.max(10, slots * size + math.max(0, slots - 1) * gap)
         local vertical = db.grow == "UP" or db.grow == "DOWN"
         bar:SetSize(vertical and size or long, vertical and long or size)
-        bar.mover:SetShown(not db.locked)
-        bar:SetShown(n > 0 or not db.locked)
+        bar.mover:SetShown(unlocked())
+        bar:SetShown(n > 0 or unlocked())
         update()
     end
     M.Layout = layout
@@ -246,7 +250,22 @@ FF.Init("ProtPots", function()
     FF.On("FF_READY", soon)
     FF.On("FF_ZONE", soon)
     FF.On("GROUP_ROSTER_UPDATE", soon)
-    FF.On("PLAYER_REGEN_ENABLED", soon)
+    FF.On("PLAYER_REGEN_ENABLED", function()
+        fighting = nil
+        soon()
+    end)
+    -- Last moment the buttons can change: make them usable for the fight
+    FF.On("PLAYER_REGEN_DISABLED", function()
+        fighting = true
+        if preview then
+            preview:Cancel()
+            preview = nil
+        end
+        if bar then
+            bar:StopMovingOrSizing()
+        end
+        layout()
+    end)
     FF.On("BAG_UPDATE_DELAYED", function()
         if InCombatLockdown() then
             update()
@@ -277,10 +296,15 @@ FF.Init("ProtPots", function()
         FF.print("Protection Potions preview for 30s (every potion you ticked, nothing is used); press Preview again to hide.")
     end
 
-    FF.Command("prot", function()
+    local function toggleLock()
+        if InCombatLockdown() then
+            FF.print("The Protection Potions bar can't be unlocked or locked in combat.")
+            return
+        end
         db.locked = not db.locked
         layout()
-    end, "unlock / lock the Protection Potions bar")
+    end
+    FF.Command("prot", toggleLock, "unlock / lock the Protection Potions bar")
 
     FF.Settings("ProtPots", function(L)
         L:Roomy()
@@ -289,10 +313,7 @@ FF.Init("ProtPots", function()
         local W = 176 -- slider plus its number = as wide as a dropdown
 
         L:Header("Click-to-use bar")
-        L:HeaderButton("Unlock / lock bar", function()
-            db.locked = not db.locked
-            layout()
-        end, "Shows the bar so you can drag it where you want it. Its buttons can't be used while unlocked.")
+        L:HeaderButton("Unlock / lock bar", toggleLock, "Shows the bar so you can drag it where you want it. Its buttons can't be used while unlocked.")
         L:Where("Show the bar", db.where, { width = 220, sections = FF.WHERE_PLACES, onChange = redraw,
             tip = "Where the bar shows." })
         L:Toggle("Hide potions you don't carry", db, "hideMissing", { onChange = redraw })
@@ -342,7 +363,7 @@ FF.Init("ProtPots", function()
         L:Slider("Y offset", db, "barTextY", -20, 20, 1, { width = W, dep = onCount, onChange = redraw, fmt = px })
 
         L:Header("Shield")
-        L:Desc("While a potion's shield is up its button glows in the school's colour. The absorb left shows under it when the game lets add-ons read it (in combat it may not).")
+        L:Desc("While a potion's shield is up its button glows in the school's colour, with the absorb left under it. In combat the game may hide your buffs from add-ons; then neither shows.")
         L:Toggle("Show the absorb left", db, "showAbsorb", { onChange = redraw })
         local onAbsorb = function() return db.showAbsorb end
         L:Toggle("Colour it by school", db, "colorSchool", { dep = onAbsorb, onChange = redraw })

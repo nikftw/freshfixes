@@ -101,6 +101,14 @@ FF.Init("Map", function()
         if WorldMapFrame.SynchronizeDisplayState then
             hooksecurefunc(WorldMapFrame, "SynchronizeDisplayState", place)
         end
+        -- Another panel opened or closed: the manager lays them all out again
+        if UpdateUIPanelPositions then
+            hooksecurefunc("UpdateUIPanelPositions", function()
+                if WorldMapFrame:IsShown() then
+                    place()
+                end
+            end)
+        end
         place()
     end
 

@@ -194,7 +194,11 @@ FF.Init("Blessings", function()
                     local ok, s = pcall(getSub, id)
                     if ok and readable(s) and type(s) == "string" then sub = tonumber(s:match("(%d+)")) end
                 end
-                d.rank = (sub and sub >= 1 and sub <= 15) and sub or 1
+                local rank = 1 -- by its place in the list (best first) while the text isn't loaded
+                for i, r in ipairs(RANKS[b]) do
+                    if r == id then rank = #RANKS[b] - i + 1 end
+                end
+                d.rank = (sub and sub >= 1 and sub <= 15) and sub or rank
             end
             if CLASSVALID[b] then
                 local gid = firstKnown(GREATER[b]) or knownByName(greaterName(b))
@@ -397,7 +401,13 @@ FF.Init("Blessings", function()
     local function pump()
         local m = table.remove(q, 1)
         if m then
-            pcall(sendRaw, PREFIX, m[1], m[2], m[3])
+            local ok, r = pcall(sendRaw, PREFIX, m[1], m[2], m[3])
+            local E = Enum.SendAddonMessageResult
+            if ok and E and (r == E.AddonMessageThrottle or r == E.ChannelThrottle or r == E.AddOnMessageLockdown) then
+                table.insert(q, 1, m) -- refused for now: try it again
+                C_Timer.After(r == E.AddOnMessageLockdown and 5 or 1, pump)
+                return
+            end
         end
         if #q > 0 then
             C_Timer.After(0.25, pump)
@@ -454,9 +464,8 @@ FF.Init("Blessings", function()
             send("NASSIGN " .. table.concat(list, "@", i, math.min(i + 4, #list)), target)
         end
         send(("FREEASSIGN %s | SYMCOUNT %d | COOLDOWNS:n:n:n:n"):format(db.free and "YES" or "NO", symbolCount()), target)
-        if not target then
-            FF.Send("B", "s" .. (p.spec or 0), "GROUP") -- spec for other Fresh Fixes paladins
-        end
+        -- spec for other Fresh Fixes paladins
+        FF.Send("B", "s" .. (p.spec or 0), target and "WHISPER" or "GROUP", target)
     end
 
     -- debounced triggers
@@ -488,6 +497,7 @@ FF.Init("Blessings", function()
     local dirty, flushPending = {}, false
     local function flush()
         flushPending = false
+        last = nil -- someone may have changed it since we last said the same
         for name, classes in pairs(dirty) do
             local a = assign[name] or {}
             local n = 0
@@ -529,6 +539,7 @@ FF.Init("Blessings", function()
     local normalDirty, normalFlushPending = {}, false
     local function flushNormal()
         normalFlushPending = false
+        last = nil
         local list = {}
         for _, e in ipairs(normalDirty) do
             local wp, wt = e.pname:gsub(" ", "_"), nil
@@ -899,8 +910,8 @@ FF.Init("Blessings", function()
             end
             local sender, su = resolve(display)
             local s = payload:match("^s([0-3])$")
-            if sender and s and unitClass(su) == "PALADIN" and pals[sender] then
-                pals[sender].spec = tonumber(s)
+            if sender and s and unitClass(su) == "PALADIN" then
+                ensurePal(sender).spec = tonumber(s) -- can arrive before their blessings do
                 changed()
             end
         end)
@@ -1144,6 +1155,7 @@ FF.Init("Blessings", function()
             if not inInstanceGroup() and isLead("player") then
                 for n in pairs(assign) do assign[n] = {} end
                 wipe(normal)
+                last = nil
                 send("CLEAR")
             elseif me then
                 for c = 1, MAXC do setAssign(me, c, 0) end
@@ -1206,7 +1218,7 @@ FF.Init("Blessings", function()
         panel.auto = UI.Button(panel, "Auto", 50, 18, function()
             if PV.data then FF.print("Preview: Auto would assign blessings (nothing changed).") return end
             M.Auto()
-        end, "Smart assign: with 1–2 paladins uses Kings + Might/Wisdom by player specs (class + individuals). With 3+ uses classic per-class assign.")
+        end, "Picks the best blessing per class from the blessings each paladin knows and the players' roles, plus personal ones where worth it.")
         panel.clear = UI.Button(panel, "Clear", 50, 18, function()
             if PV.data then FF.print("Preview: Clear would clear assignments (nothing changed).") return end
             M.Clear()
@@ -1584,8 +1596,12 @@ FF.Init("Blessings", function()
                 end
             end
         end
-        -- An empty list can be the client hiding them; a readable list with
-        -- auras on it but not this blessing means it's really gone.
+        -- An empty list can be the client hiding them, and a hidden blessing may
+        -- be left out of the list: then missing means nothing.
+        if not hidden and C_Secrets and C_Secrets.ShouldAurasBeSecret then
+            local s = C_Secrets.ShouldAurasBeSecret()
+            if not readable(s) or s then hidden = true end
+        end
         if not hidden and seen == 0 and InCombatLockdown() then
             hidden = true
         end
@@ -1715,13 +1731,13 @@ FF.Init("Blessings", function()
                     local list = lists[side]
                     -- Out of range: left out while the queue can still be rebuilt
                     -- (out of combat, every 2 s); the secure click can't test range.
-                    if not member.near and not InCombatLockdown() then
+                    if not member.near and not InCombatLockdown() and not M.enteringCombat then
                         -- skipped
                     elseif spell == gSpell then
                         local key = t.c .. ":" .. t.b
                         local e = groups[side][key]
                         if not e then
-                            e = { spell = spell, members = {} }
+                            e = { spell = spell, members = {}, greater = true }
                             groups[side][key] = e
                             list[#list + 1] = e
                         end
@@ -1743,6 +1759,10 @@ FF.Init("Blessings", function()
                 e.near, e.score, e.unit = e.members[1].near, e.members[1].score, e.members[1].unit
             end
             table.sort(list, function(x, y)
+                -- a Greater first: it would replace a personal one cast before it
+                if x.near == y.near and x.score == y.score and (x.greater or false) ~= (y.greater or false) then
+                    return x.greater or false
+                end
                 if better(x, y) then return true end
                 if better(y, x) then return false end
                 return x.spell < y.spell
@@ -2436,7 +2456,7 @@ FF.Init("Blessings", function()
         if not (helper and helper:IsShown()) then return end
         local auto = helper.autoBtn
         if auto:IsShown() then
-            paintActive(auto, countAutoNeed() > 0 and "need" or "ok")
+            paintActive(auto, #myTargets() == 0 and "idle" or countAutoNeed() > 0 and "need" or "ok")
         end
         local a = me and assign[me] or {}
         for _, b in ipairs(hCells) do
@@ -3164,7 +3184,10 @@ FF.Init("Blessings", function()
     -- Last chance before lockdown: write fresh targets into the secure buttons.
     FF.On("PLAYER_REGEN_DISABLED", function()
         if PV.data then PV.stop() end
+        helperStopDrag() -- can't be let go of in combat
+        M.enteringCombat = true -- keep players who are out of range now
         if db.helper or helper then doRefreshHelper() end
+        M.enteringCombat = nil
     end)
     -- Lockdown over: apply anything that was queued during combat.
     FF.On("PLAYER_REGEN_ENABLED", function()
@@ -3222,6 +3245,7 @@ FF.Init("Blessings", function()
             { "Open panel", function() M.TogglePanel(true) end, "/ff bless — set who buffs which class" },
         })
         L:Toggle("Show nicknames in the assignment list", db, "showNick", {
+            dep = function() return FF.IsEnabled("Nicknames"), "Turn on the Nicknames module first." end,
             onChange = function()
                 if refreshPanel then refreshPanel() end
                 refreshHelper()
@@ -3231,7 +3255,7 @@ FF.Init("Blessings", function()
         L:Header("Buff helper")
         L:Toggle("Show buff helper on screen", db, "helper", {
             onChange = refreshHelper,
-            tip = "Shows for everyone with the module on. Paladins get click-to-cast cells for classes in the group; the assignments control toggles the panel. Shift-drag a cell to move when the title is hidden.",
+            tip = "Shows for everyone with the module on. Paladins get click-to-cast cells for classes in the group; the assignments control toggles the panel. To move it, unlock it first: right-click the cog, or use /ff move.",
         })
         L:Select("Layout", db, "layout", {
             { "vertical", "Vertical" },
@@ -3240,7 +3264,7 @@ FF.Init("Blessings", function()
         L:Slider("Column width", db, "colWidth", 36, 140, 2, {
             onChange = refreshHelper,
             fmt = function(v) return v .. " px" end,
-            tip = "Width of each helper cell. Timer text is centered in its slot (beside or above/below the icons).",
+            tip = "Width of each helper cell (at least 63 px with the timer beside the icons). Timer text is centered in its slot (beside or above/below the icons).",
         })
         L:Slider("Player row width", db, "playerWidth", 60, 160, 2, {
             onChange = refreshHelper,
@@ -3337,7 +3361,7 @@ FF.Init("Blessings", function()
         }, {
             onChange = refreshHelper,
             tip = "Left-to-right order on the shared first row.",
-            dep = function() return db.autoBtn ~= false or db.assignBtn ~= false end,
+            dep = function() return db.autoBtn ~= false and db.assignBtn ~= false, "Only with both buttons shown." end,
         })
         L:Toggle("Prefer Greater Blessing when casting", db, "greater", {
             onChange = refreshHelper,

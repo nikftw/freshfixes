@@ -283,6 +283,8 @@ FF.Init("Graphics", function()
         if entry.raid and db.raid then
             local rs = Write(entry.raid, text)
             changed = changed or rs == "changed"
+        elseif entry.raid then
+            changed = RestoreOriginal(entry.raid) or changed -- turned off in combat
         end
         if entry.key == "findOutline" and value == true then
             changed = EnsureOutlineModeForSelfHighlight() or changed
@@ -298,7 +300,7 @@ FF.Init("Graphics", function()
     end
 
     function ApplyAll(verifying)
-        if type(db.preset) ~= "number" and next(db.values) == nil then
+        if type(db.preset) ~= "number" and next(db.values) == nil and next(db.originals) == nil then
             return 0
         end
         pending = InCombatLockdown() and true or false
@@ -398,9 +400,7 @@ FF.Init("Graphics", function()
                 end
             end
         end
-        for cvar in pairs(db.originals) do
-            RestoreOriginal(cvar)
-        end
+        wipe(db.originals) -- what's left isn't ours (an imported profile)
         applying = false
         printChat("Graphics: restored originals")
     end
@@ -473,6 +473,15 @@ FF.Init("Graphics", function()
         return list
     end
 
+    -- Does this page decide the CVar (at login too)?
+    function M.Manages(cvar)
+        for _, entry in ipairs(Cat.ENTRIES) do
+            if entry.cvar == cvar then
+                return db.applyAtLogin and IsManaged(entry) and Target(entry) ~= nil and IsSupported(entry)
+            end
+        end
+    end
+
     M.Apply = function()
         local n = ApplyAll()
         if n == nil then
@@ -503,7 +512,7 @@ FF.Init("Graphics", function()
 
     FF.Settings("Graphics", function(L)
         L:Header("Presets")
-        L:Desc("From Forever Visibility: stepped presets from clearest to prettiest. Personal rows (brightness, names, interact) are never overwritten by a preset.")
+        L:Desc("From Forever Visibility: stepped presets from clearest to prettiest. Personal rows (brightness, names) are never overwritten by a preset.")
         L:Select("Preset", db, "preset", {
             { false, "Off (don't manage)" },
             { 0, "Max visibility" },
@@ -513,17 +522,18 @@ FF.Init("Graphics", function()
             { 4, "Max graphics" },
         }, {
             width = 200,
-            tip = Cat.PRESETS[0] and Cat.PRESETS[0].tip,
+            tip = "From clearest (Max visibility) to prettiest (Max graphics). Off puts back what a preset changed.",
             onChange = function()
                 if type(db.preset) == "number" then
                     SetPreset(db.preset)
-                    M.Apply()
                 end
+                M.Apply()
             end,
         })
-        L:Toggle("Apply at login", db, "applyAtLogin")
+        L:Toggle("Apply at login", db, "applyAtLogin", {
+            tip = "Changes you make to these settings in Blizzard's own options are replaced at login." })
         L:Toggle("Also set Raid / Battleground graphics", db, "raid", {
-            tip = "Writes each setting's raidGraphics* / RAID* twin when the client has one.",
+            tip = "Also changes the separate graphics settings the game can use in raids and battlegrounds.",
             onChange = function()
                 if not db.raid and not InCombatLockdown() then
                     -- Hand the Raid / Battleground twins back to the user.
@@ -543,16 +553,19 @@ FF.Init("Graphics", function()
             end },
             { "Restore originals", function()
                 RestoreAll()
-            end, "Puts back values from before Fresh Fixes changed them" },
+                L:Refresh()
+            end, "Puts back values from before Fresh Fixes changed them. Clears the preset and every setting you picked on this page." },
         })
 
         L:Header("Your picture")
         L:Buttons({
             { "Suggested", function()
                 ApplyPicture("suggested")
+                L:Refresh()
             end, "Brightness 50, contrast 85, gamma 1.5" },
             { "Blizzard default", function()
                 ApplyPicture("blizzard")
+                L:Refresh()
             end, "Brightness 50, contrast 50, gamma 1.0" },
         })
 

@@ -25,7 +25,9 @@ function FF.Decode(text, expectKind)
         return nil, ("Expected a %s string, got %s"):format(expectKind, kind)
     end
     local ok, data = pcall(function()
-        return E.DeserializeJSON(E.DecompressString(E.DecodeBase64(body), ZLIB))
+        local json = E.DecompressString(E.DecodeBase64(body), ZLIB)
+        assert(#json <= 2000000) -- nothing of ours comes close: don't freeze on it
+        return E.DeserializeJSON(json)
     end)
     if not ok or type(data) ~= "table" then
         return nil, "String is corrupt or incomplete"

@@ -211,14 +211,8 @@ FF.Init("ItemSwaps", function()
             return
         end
         if r.back and r.back ~= "STAY" then
-            -- Keep the original item if this rule is firing again while still on.
-            local prevLink = worn[r] and worn[r].link or GetInventoryItemLink("player", slot)
-            worn[r] = { slot = slot, link = prevLink }
-            if r.back == "SECS" then
-                local secs = math.max(1, tonumber(r.backSecs) or 10)
-                local mine = worn[r]
-                C_Timer.After(secs, function() if worn[r] == mine then SwitchBack(r) end end)
-            end
+            -- (not on yet, checked above: what's in the slot is what it replaces)
+            worn[r] = { slot = slot, link = GetInventoryItemLink("player", slot) }
         end
         if r.say ~= false then M.Print(("|cff8c8c8c%s:|r %s → slot %d"):format(r.name or "Rule", link, slot)) end
         M.Equip(slot, link)
@@ -412,7 +406,7 @@ FF.Init("ItemSwaps", function()
     for _, e in ipairs({ "PLAYER_ENTERING_WORLD", "PLAYER_REGEN_DISABLED", "PLAYER_REGEN_ENABLED",
         "ENCOUNTER_START", "ENCOUNTER_END", "PLAYER_TARGET_CHANGED", "NAME_PLATE_UNIT_REMOVED", "UNIT_HEALTH",
         "ZONE_CHANGED", "ZONE_CHANGED_INDOORS", "ZONE_CHANGED_NEW_AREA", "UNIT_SPELLCAST_SUCCEEDED",
-        "PLAYER_EQUIPMENT_CHANGED", "CHAT_MSG_RAID_BOSS_EMOTE", "CHAT_MSG_MONSTER_EMOTE",
+        "PLAYER_EQUIPMENT_CHANGED", "CHAT_MSG_RAID_BOSS_EMOTE", "RAID_BOSS_EMOTE", "CHAT_MSG_MONSTER_EMOTE",
         "CHAT_MSG_MONSTER_YELL", "CHAT_MSG_MONSTER_SAY" }) do
         pcall(ev.RegisterEvent, ev, e)
     end
@@ -435,6 +429,7 @@ FF.Init("ItemSwaps", function()
         elseif event == "ENCOUNTER_END" then
             local id, name, _, _, success = ...
             if success == 1 or success == true then BossKilled(id, name) end
+            if not M.InCombat() then PullEnd() end -- watched it without fighting
         elseif event == "PLAYER_TARGET_CHANGED" then
             if S.combat and uses.target then SawNpc(NpcOf("target")) end
         elseif event == "NAME_PLATE_UNIT_REMOVED" then
@@ -460,7 +455,14 @@ FF.Init("ItemSwaps", function()
             end
         elseif event == "PLAYER_EQUIPMENT_CHANGED" then
             for r, w in pairs(worn) do
-                if not w.onAt and GetInventoryItemID("player", w.slot) == r.item then w.onAt = GetTime() end
+                if not w.onAt and GetInventoryItemID("player", w.slot) == r.item then
+                    w.onAt = GetTime()
+                    if r.back == "SECS" then -- counted from when it's actually on
+                        C_Timer.After(math.max(1, tonumber(r.backSecs) or 10), function()
+                            if worn[r] == w then SwitchBack(r) end
+                        end)
+                    end
+                end
             end
         else -- boss emotes / yells
             local text = ...

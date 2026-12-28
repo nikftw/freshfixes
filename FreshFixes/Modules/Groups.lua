@@ -68,7 +68,7 @@ FF.Init("Groups", function()
     local function cleanName(n)
         n = decolor(n):gsub("{.-}", ""):gsub("%b()", ""):gsub("%b[]", ""):gsub("%b<>", "")
         n = n:gsub("[%*\"`]", "")
-        n = trim(n):gsub("^[%-%+>]+%s*", "")
+        n = trim(n):gsub("^[%-%+>]+%s*", ""):gsub("^%d+[%.%)]%s*", "") -- "1. Name"
         return trim(n)
     end
 
@@ -115,6 +115,8 @@ FF.Init("Groups", function()
     -- Names may be split by , ; / | or tabs. Space-separated names are paired
     -- into "First Surname" using the raid and guild rosters.
     local GROUP_WORDS = { [""] = true, g = true, gr = true, grp = true, group = true, party = true, subgroup = true }
+    local ROLE_WORDS = { tank = true, tanks = true, mt = true, ot = true, heal = true, heals = true, healer = true,
+        healers = true, dps = true, melee = true, ranged = true, caster = true, casters = true, lead = true }
     local LAYOUT_NAME = { name = true, title = true, layout = true }
 
     -- "Group 1: rest" / "G1 - rest" / "1: rest" -> 1, "rest"
@@ -247,8 +249,8 @@ FF.Init("Groups", function()
                 end
             elseif line == "" then
                 open = nil
-            elseif open and not line:find(":", 1, true) then
-                splitNames(line, known, lists[open])
+            elseif open and (not line:find(":", 1, true) or ROLE_WORDS[(line:match("^(%a+):") or ""):lower()]) then
+                splitNames((line:gsub("^%a+:%s*", "")), known, lists[open]) -- "Tank: Name"
             elseif not line:find(":", 1, true) and select(2, cleanName(line):gsub("%S+", "")) <= 2 then
                 loose[#loose + 1] = line -- one name per line, no group headers (yet)
             else
@@ -502,7 +504,7 @@ FF.Init("Groups", function()
             end
         end
         if #missing > 0 then
-            FF.print("Not in the raid:", table.concat(missing, ", "))
+            FF.print("Not in the raid (or several share that first name):", table.concat(missing, ", "))
         end
         if not next(target) then
             FF.print("Nobody in the layout is in the raid")
@@ -532,7 +534,7 @@ FF.Init("Groups", function()
     ---------------------------------------------------------------------------
     -- Assistants
     ---------------------------------------------------------------------------
-    local promoteTimer
+    local promoteTimer, noRoster
     local function promotePass()
         promoteTimer = nil
         if not IsInRaid() or not UnitIsGroupLeader("player") or blocked() then
@@ -563,6 +565,7 @@ FF.Init("Groups", function()
         end
         if db.promoteByRank then
             FF.RequestGuildRoster()
+            noRoster = next(FF.GuildRoster()) == nil
             for i = 1, GetNumGroupMembers() do
                 local u = "raid" .. i
                 local display = FF.UnitIdentity(u)
@@ -584,7 +587,21 @@ FF.Init("Groups", function()
             promoteTimer = C_Timer.NewTimer(1, promotePass)
         end
     end
+    -- from the rank slider: wait until it stops moving
+    local function requeuePromote()
+        if promoteTimer then
+            promoteTimer:Cancel()
+            promoteTimer = nil
+        end
+        queuePromote()
+    end
     FF.On("GROUP_ROSTER_UPDATE", queuePromote)
+    FF.On("GUILD_ROSTER_UPDATE", function()
+        if noRoster then -- it hadn't loaded at the last pass
+            noRoster = false
+            queuePromote()
+        end
+    end)
     FF.On("PLAYER_REGEN_ENABLED", queuePromote) -- catch up on joins during combat
 
     ---------------------------------------------------------------------------
@@ -600,7 +617,7 @@ FF.Init("Groups", function()
     end
 
     local function markPass()
-        if not db.autoMark or not canMark() then
+        if not db.autoMark or FF.marksBlocked or not canMark() then
             return
         end
         local used = {}
@@ -627,7 +644,7 @@ FF.Init("Groups", function()
         C_Timer.After(0.2, markPass)
     end
     local function updateMarking()
-        local want = db.autoMark and IsInGroup()
+        local want = db.autoMark and not FF.marksBlocked and IsInGroup()
         FF.Listen("RAID_TARGET_UPDATE", markChanged, want)
         if want and not markTicker then
             markTicker = C_Timer.NewTicker(2, markPass)
@@ -656,7 +673,7 @@ FF.Init("Groups", function()
 
     FF.Settings("Groups", function(L)
         L:Header("Layouts")
-        L:Desc("Import a layout from the website, an MRT/ExRT note ('Group 1: First Surname, Name, ...' or a 'Group 1' header with names below), a sheet with Group 1..8 columns, or just names one per line (five per group). Then Apply moves everyone in the raid into their group, one move at a time. Export gives the raid's current groups.")
+        L:Desc("Import a layout from the website, an MRT/ExRT note ('Group 1: First Surname, Name, ...' or a 'Group 1' header with names below), a sheet with Group 1..8 columns, or just names one per line (five per group). Then Apply moves everyone in the raid into their group, one move at a time. Export gives the raid's current groups. A loaded layout is kept until you reload or log out.")
         L:Buttons({
             { "Import", importWindow },
             { "Apply", function() M.Apply() end, "Needs raid lead or assist, out of combat" },
@@ -682,11 +699,12 @@ FF.Init("Groups", function()
         })
 
         L:Header("Assistants")
-        L:Toggle("Make everyone assistant", db, "everyoneAssist", { onChange = queuePromote })
+        L:Toggle("Make everyone assistant", db, "everyoneAssist", { onChange = queuePromote,
+            tip = "Turning this off doesn't demote anyone" })
         local notAll = function() return not db.everyoneAssist end
         L:Toggle("Promote by guild rank", db, "promoteByRank", { dep = notAll, onChange = queuePromote })
         L:Slider("Rank and above (0 = GM)", db, "promoteRank", 0, 9, 1, { dep = function() return notAll() and db.promoteByRank end, indent = 12,
-            onChange = queuePromote, tip = "Guild rank index - 0 is the guild master, 1 the next rank down, ..." })
+            onChange = requeuePromote, tip = "Guild rank index - 0 is the guild master, 1 the next rank down, ..." })
         L:Toggle("Promote these players", db, "autoPromote", { dep = notAll, onChange = queuePromote })
         L:Input("Players (comma separated)", db, "_promote", {
             lines = 3, indent = 12,

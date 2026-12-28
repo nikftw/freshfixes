@@ -115,7 +115,7 @@ FF.Init("DebuffTracker", function()
             key = "castslow", label = "Mind-numbing / Tongues",
             icon = "Interface\\Icons\\Spell_Nature_NullifyDisease",
             families = {
-                { ids = { 11399, 11398, 8694, 8693, 8692, 5760, 25810 } }, -- Mind-numbing Poison
+                { ids = { 11398, 8692, 25810, 5760 } }, -- Mind-numbing Poison
                 { ids = { 11719, 1714 } }, -- Curse of Tongues
             },
         },
@@ -535,6 +535,21 @@ FF.Init("DebuffTracker", function()
         return b
     end
 
+    -- Fonts, borders, colours and duration visibility of a slot frame
+    local function dress(f, size)
+        local bw = borderSize()
+        applyDurFont(f.Count, math.max(8, math.floor(size * 0.38)))
+        applyDurFont(f.Timer)
+        inset(f.Icon, bw)
+        inset(f.tint, bw)
+        if f.ffBar then
+            inset(f.ffBar.icon, bw)
+            inset(f.ffBar.tint, bw)
+        end
+        f.Timer:SetShown(db.showDuration and true or false)
+        paintSlot(f)
+    end
+
     -- One-time setup of a client slot frame, run by the client when it makes it.
     local function initSlot(f, layer, b, iconFile)
         f:ClearAllPoints()
@@ -577,18 +592,15 @@ FF.Init("DebuffTracker", function()
         local fmt = getDurationFormatter()
         pcall(f.SetDurationText, f, f.Timer, fmt and { textFormatter = fmt } or {})
         pcall(f.EnableMouse, f, false)
-        paintSlot(f)
+        dress(f, db.iconSize or 28) -- in combat the frame can't be touched after this
     end
 
-    -- The client slot frame for one layer of a slot; made out of combat only.
+    -- The client slot frame for one layer of a slot. Also tried in combat (a
+    -- /reload mid-fight); if the game refuses, again when it's over.
     local function auraSlot(akey, layer, b, slot)
         local f = auraSlots[akey]
         if f ~= nil then
             return f or nil
-        end
-        if restricted() then
-            pending = true
-            return nil
         end
         local iconFile = iconPath(slot.icon)
         local ok, frame = pcall(container.AddAuraSlot, container, akey, "HARMFUL", {
@@ -597,8 +609,14 @@ FF.Init("DebuffTracker", function()
             end,
             candidateFilters = { includeSpellIDs = layer.ids },
         })
-        auraSlots[akey] = ok and frame or false
-        return ok and frame or nil
+        if ok and frame then
+            auraSlots[akey] = frame
+            return frame
+        elseif restricted() then
+            pending = true
+        else
+            auraSlots[akey] = false
+        end
     end
 
     local function setSlotOn(akey, on)
@@ -618,18 +636,7 @@ FF.Init("DebuffTracker", function()
             pending = true
             return
         end
-        if pcall(function()
-            applyDurFont(f.Count, math.max(8, math.floor(size * 0.38)))
-            applyDurFont(f.Timer)
-            inset(f.Icon, bw)
-            inset(f.tint, bw)
-            if f.ffBar then
-                inset(f.ffBar.icon, bw)
-                inset(f.ffBar.tint, bw)
-            end
-            f.Timer:SetShown(db.showDuration and true or false)
-            paintSlot(f)
-        end) then
+        if pcall(dress, f, size) then
             styled[f] = sig
         end
     end
@@ -828,6 +835,14 @@ FF.Init("DebuffTracker", function()
         if pending then
             M.Refresh()
         end
+    end)
+    -- died during the fight: combat ended for you before the boss did
+    FF.On("ENCOUNTER_END", function()
+        C_Timer.After(1, function()
+            if pending then
+                M.Refresh()
+            end
+        end)
     end)
     FF.On("PLAYER_REGEN_DISABLED", function()
         fighting = true
@@ -1061,6 +1076,7 @@ FF.Init("DebuffTracker", function()
                     pendingCustom.id = ""
                     M.Apply()
                     FF.print("Added custom debuff " .. (spellName(id) or id))
+                    FF.RebuildSettings("DebuffTracker")
                 end,
             },
         })
@@ -1077,6 +1093,7 @@ FF.Init("DebuffTracker", function()
                     function()
                         table.remove(db.custom, idx)
                         M.Apply()
+                        FF.RebuildSettings("DebuffTracker")
                     end,
                 },
             }, { indent = 12 })

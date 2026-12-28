@@ -156,8 +156,8 @@ function FF.IsFriendOrGuild(name)
     if FF.GuildMember(name) then
         return true
     end
-    local ok, friend = pcall(C_FriendList.IsFriend, name)
-    return ok and friend or false
+    local ok, info = pcall(C_FriendList.GetFriendInfo, name) -- (IsFriend wants a GUID)
+    return ok and info ~= nil
 end
 
 function FF.Key(name, realm)
@@ -219,7 +219,7 @@ FF.catalog = {
     { key = "Groups", group = "raid", icon = "Interface\\Icons\\INV_Misc_GroupNeedMore", default = false, title = "Group Setup", desc = "Import and apply raid group layouts, auto-assist and always-mark players." },
     { key = "Consumes", group = "raid", icon = "Interface\\Icons\\INV_Potion_54", default = true, title = "Consumes", desc = "" },
     { key = "ProtPots", group = "raid", icon = "Interface\\Icons\\INV_Potion_24", default = false, title = "Protection Potions", desc = "Click-to-use bar of the protection potions you carry, with counts, cooldowns and the shield's absorb left." },
-    { key = "Cooldowns", group = "raid", icon = "Interface\\Icons\\Spell_Holy_DivineIntervention", default = true, title = "Raid Cooldowns", desc = "Tracks raid cooldowns from Fresh Fixes and oRA3 users, plus casts seen from everyone else." },
+    { key = "Cooldowns", group = "raid", icon = "Interface\\Icons\\Spell_Holy_DivineIntervention", default = true, title = "Raid Cooldowns", desc = "Tracks raid cooldowns: Fresh Fixes and ForeverCDs users report theirs, everyone else's from casts seen." },
     { key = "QoL", group = "other", icon = "Interface\\Icons\\INV_Misc_Wrench_01", default = true, title = "Quality of Life", desc = "Auto-repair, sell junk, faster loot and other Leatrix-style tweaks." },
     { key = "Map", group = "other", icon = "Interface\\Icons\\INV_Misc_Map_01", default = true, title = "Map", desc = "Unexplored areas, map icons, scale, fade and unlocking the world map." },
     { key = "Graphics", group = "other", icon = "Interface\\Icons\\Ability_EyeOfTheOwl", default = false, title = "Graphics", desc = "Visibility-focused graphics presets and CVars (from Forever Visibility), including camera and self-highlight." },
@@ -328,7 +328,7 @@ FF.Command("modules", function(rest)
     local key, state = rest:match("^(%S+)%s*(%S*)$")
     if key then
         for _, e in ipairs(FF.catalog) do
-            if e.key:lower() == key:lower() then
+            if e.key:lower() == key:lower() and not e.core then
                 local on = state == "on" or (state ~= "off" and not enabled(e))
                 FF.core.modules[e.key] = on
                 print_(e.key, on and "enabled" or "disabled", "- /reload to apply")

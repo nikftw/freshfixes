@@ -100,6 +100,9 @@ FF.Init("Map", function()
         end
         local layers = C_Map.GetMapArtLayers(mapID)
         local container = map.GetCanvasContainer and map:GetCanvasContainer()
+        if container and container.HasZoomLevels and not container:HasZoomLevels() then
+            return -- the map hasn't been opened yet: drawn when it is
+        end
         local layer = layers and layers[container and container.GetCurrentLayerIndex and container:GetCurrentLayerIndex() or 1]
         if not layer then
             return
@@ -293,23 +296,39 @@ FF.Init("Map", function()
             FF.HideTip()
         end
 
-        -- AcquirePin calls this via CheckMouseButtonPassthrough. It's protected
-        -- in combat, and from our provider it counts as FreshFixes calling it
-        -- (ADDON_ACTION_BLOCKED when the map opens in combat). Skip it then; the
-        -- pin just keeps its previous passthrough until the next refresh.
-        local setPassThrough = MapCanvasPinMixin.SetPassThroughButtons
-        function FreshFixesMapPinMixin:SetPassThroughButtons(...)
-            if InCombatLockdown() then
-                return
-            end
-            local fn = setPassThrough or getmetatable(self).__index.SetPassThroughButtons
-            fn(self, ...)
+        function FreshFixesMapPinMixin:IgnoresNudging()
+            return true -- keeps us out of the map's own nudge list
         end
 
+        -- Our own pins, not the map's AcquirePin: that one also writes the map's
+        -- scroll fields, and once an add-on wrote those, Blizzard's own pins get
+        -- blocked when the map is used in combat.
         local function newProvider()
             local p = CreateFromMixins(MapCanvasDataProviderMixin)
             function p:RemoveAllData()
-                self:GetMap():RemoveAllPinsByTemplate(TEMPLATE)
+                if self.pool then
+                    self.pool:ReleaseAll()
+                end
+            end
+            function p:AddPin(icon, x, y)
+                local map = self:GetMap()
+                self.pool = self.pool or CreateFramePool("Frame", map:GetCanvas(), TEMPLATE)
+                local pin, new = self.pool:Acquire()
+                pin:SetOwningMap(map)
+                if new then
+                    pin:SetScript("OnEnter", pin.OnMouseEnter)
+                    pin:SetScript("OnLeave", pin.OnMouseLeave)
+                end
+                pin:OnAcquired(icon, x, y)
+                pin:ApplyCurrentScale()
+                pin:Show()
+            end
+            function p:OnCanvasScaleChanged()
+                if self.pool then
+                    for pin in self.pool:EnumerateActive() do
+                        pin:ApplyCurrentScale()
+                    end
+                end
             end
             function p:RefreshAllData()
                 self:RemoveAllData()
@@ -319,7 +338,8 @@ FF.Init("Map", function()
                 local map = self:GetMap()
                 local mapID = map:GetMapID()
                 local info = mapID and C_Map.GetMapInfo(mapID)
-                if not info or (info.mapType or 0) < 3 then
+                local box = map:GetCanvasContainer()
+                if not info or (info.mapType or 0) < 3 or not box:HasZoomLevels() then
                     return -- zones, cities and dungeons only (not continents)
                 end
                 -- Don't double up on what Blizzard's own providers draw here
@@ -359,14 +379,14 @@ FF.Init("Map", function()
                     if wanted(icon[1]) then
                         local x, y = toMap(icon, mapID)
                         if x then
-                            map:AcquirePin(TEMPLATE, icon, x, y)
+                            self:AddPin(icon, x, y)
                         end
                     end
                 end
                 -- Hand-placed icons for this zone (Leatrix data), already in map coordinates
                 for _, icon in ipairs(FF.MapZoneIcons and FF.MapZoneIcons[mapID] or {}) do
                     if wanted(icon[1], icon[2]) and not blizEntrance(icon[1], icon[3], icon[4]) then
-                        map:AcquirePin(TEMPLATE, icon, icon[3], icon[4])
+                        self:AddPin(icon, icon[3], icon[4])
                     end
                 end
                 for _, icon in ipairs(FF.MapIcons or {}) do
@@ -386,6 +406,7 @@ FF.Init("Map", function()
     local function attachBattlefield()
         if BattlefieldMapFrame and not providers.battlefield and providers.world then
             local p = CreateFromMixins(providers.world)
+            p.pool = nil -- its own pins
             providers.battlefield = p
             BattlefieldMapFrame:AddDataProvider(p)
             BattlefieldMapFrame:HookScript("OnShow", function()
@@ -405,6 +426,11 @@ FF.Init("Map", function()
         end
     end
 
+    FF.On("CVAR_UPDATE", function(_, name)
+        if name == "showDungeonEntrancesOnMap" then
+            refreshIcons() -- Blizzard's entrances came or went: ours fill in
+        end
+    end)
     FF.On("FF_READY", function()
         pcall(setupPins)
         if WorldMapFrame then
@@ -441,7 +467,7 @@ FF.Init("Map", function()
         L:Toggle("Spirit healers", db, "spirits", { dep = on, onChange = refreshIcons, indent = 12 })
         L:Toggle("Boats, zeppelins, trams and portals", db, "travel", { dep = on, onChange = refreshIcons, indent = 12 })
         L:Toggle("Zone crossings", db, "arrows", { dep = on, onChange = refreshIcons, indent = 12 })
-        L:Toggle("Only my faction's travel points", db, "myFactionOnly", { dep = on, onChange = refreshIcons })
+        L:Toggle("Only my faction's travel points", db, "myFactionOnly", { dep = function() return db.icons and (db.flights or db.travel), "Turn on Flight points or Boats, zeppelins, trams and portals first." end, onChange = refreshIcons })
 
         L:Header("World map frame")
         L:Slider("Map scale (windowed map)", mdb, "scale", 0.4, 1.5, 0.05, { onChange = M.applyScale })

@@ -341,6 +341,10 @@ function FF.ListWindow(id, title, width, maxRows, hud)
     f.SetBorderShown = setBorderShown
     -- f:SetGrid(perColumn, columns, colWidth): rows beyond perColumn * columns are dropped
     function f:SetGrid(per, cols, colW)
+        if self.gridPer == per and self.gridCols == cols and self.gridW == colW then
+            return
+        end
+        self.gridPer, self.gridCols, self.gridW = per, cols, colW
         self.perColumn, self.colWidth = per, colW
         self.maxRows = per * cols
         if self.lastRows then

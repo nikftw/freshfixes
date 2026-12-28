@@ -157,7 +157,7 @@ ns.SECTIONS = {
     },
     {
         kind = "immersion", title = "Immersion",
-        note = "Camera and screen effects that add atmosphere. The dot shows the first preset that turns each on.",
+        note = "Camera and screen effects that add atmosphere.",
         entries = {
             { key = "deathEffect", cvar = "ffxDeath", where = false,
               label = "Death screen effect", kind = "bool", best = false, labels = ON_OFF,
@@ -222,8 +222,8 @@ ns.SECTIONS = {
               label = "Scenery detail distance", kind = "range", min = 50, max = 300, step = 10, best = 300,
               tip = "How far away scenery objects keep their full detail. Blizzard's top setting is 150." },
             { key = "objectCull", cvar = "lodObjectCullSize", where = false, raid = "RAIDlodObjectCullSize",
-              label = "Small object culling", kind = "range", min = 0, max = 30, step = 1, best = 0,
-              tip = "Objects smaller than this are left out at a distance; lower draws more of them. Blizzard's top setting is 14. 0 leaves out the fewest." },
+              label = "Small object culling", kind = "range", min = 1, max = 30, step = 1, best = 1,
+              tip = "Objects smaller than this are left out at a distance; lower draws more of them. Blizzard's top setting is 14. 1 leaves out the fewest." },
             { key = "textureResolution", cvar = "graphicsTextureResolution", where = "Options > Graphics", raid = "raidGraphicsTextureResolution", preset = true,
               label = "Texture resolution", kind = "choice", values = { 0, 1, 2 },
               labels = { [0] = "Low", "Fair", "High" }, best = 2,

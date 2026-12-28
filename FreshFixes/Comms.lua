@@ -48,7 +48,15 @@ local function pump()
     lastRefill = now
     while head <= tail and tokens >= 1 do
         local m = queue[head]
-        local result = send(PREFIX, m[1], m[2], m[3])
+        local text, channel = m[1], m[2]
+        if type(text) == "function" then -- written now, so what it says is current
+            local ok, built = pcall(text)
+            text, channel = ok and built or nil, FF.GroupChannel()
+        end
+        local result
+        if text and channel then
+            result = send(PREFIX, text, channel, m[3])
+        end
         -- keep the message: retry once the throttle refills / the lockdown ends
         if Result and result ~= nil then
             if result == Result.AddonMessageThrottle or result == Result.ChannelThrottle then
@@ -61,6 +69,9 @@ local function pump()
         end
         queue[head] = nil
         head = head + 1
+        if m[4] then
+            m[4]()
+        end
         tokens = tokens - 1
     end
     if head > tail then
@@ -71,9 +82,9 @@ local function pump()
     end
 end
 
-local function enqueue(msg, channel, target)
+local function enqueue(msg, channel, target, done)
     tail = tail + 1
-    queue[tail] = { msg, channel, target }
+    queue[tail] = { msg, channel, target, done }
     if not pumping then
         pump()
     end
@@ -158,6 +169,16 @@ function FF.Send(mod, payload, channel, target)
         enqueue(("%s#%d:%d/%d~%s"):format(mod, nextId, i, n, payload:sub((i - 1) * size + 1, i * size)),
             channel, target)
     end
+end
+
+-- To the group, written when it actually leaves the queue (a boss fight can hold
+-- it for minutes). build returns the payload (up to 250 characters) or nil for
+-- nothing to say, and may be asked again; done runs once it's gone.
+function FF.SendBuilt(mod, build, done)
+    enqueue(function()
+        local payload = build()
+        return payload and (mod .. "~" .. payload)
+    end, nil, nil, done)
 end
 
 function FF.GroupChannel()

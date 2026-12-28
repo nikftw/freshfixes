@@ -648,6 +648,19 @@ FF.Init("ShoutTracker", function()
         holder:SetSize(w, h)
     end
 
+    -- Saved by the corner it grows from: the next login starts from a small box
+    function holder:ffSavePos(p, rp, x, y)
+        if not p then
+            return -- back to the default place
+        end
+        if not InCombatLockdown() then
+            Resize(self:GetWidth(), self:GetHeight(), GrowCorner(Flow()))
+            p, _, rp, x, y = self:GetPoint()
+        end
+        FF.core.pos = FF.core.pos or {}
+        FF.core.pos.ShoutTracker = { p, rp, x, y }
+    end
+
     local function Layout(preview)
         local n = #shown
         local F = Flow()
@@ -737,6 +750,10 @@ FF.Init("ShoutTracker", function()
             box.back:SetAllPoints(box)
         end
         Resize(math.max(1, w * scale), math.max(1, h * scale), GrowCorner(F))
+        local saved = FF.core.pos and FF.core.pos.ShoutTracker
+        if saved and saved[1] ~= GrowCorner(F) then
+            FF.SavePosition(holder, "ShoutTracker") -- the grow direction changed
+        end
     end
 
     -- Range (out of combat): Mistletoe reaches 20 yards, the same as Battle
@@ -835,27 +852,18 @@ FF.Init("ShoutTracker", function()
 
     -- ================= Duration Reminder =================
     -- When you shouted (the game still says so in combat), so when it runs out:
-    -- 2 minutes, 10% longer per point of Booming Voice. Out of combat, your own
-    -- buff's real end time when the game shows it.
+    -- 3 minutes, every rank (wowhead.com/forever; Booming Voice only adds area).
+    -- Out of combat, your own buff's real end time when the game shows it.
+    local SHOUT_TIME = 180
     local myEnd, alerted
+    local castAt = 0
 
     local function ShoutName()
         return C_Spell and C_Spell.GetSpellName and C_Spell.GetSpellName(BATTLE) or "Battle Shout"
     end
-    local function ShoutDuration()
-        local points = 0
-        if GetTalentInfo then
-            local _, _, _, _, rank = GetTalentInfo(2, 1)
-            if type(rank) == "number" and not issecret(rank) then
-                points = rank
-            end
-        end
-        return 120 * (1 + points * 0.1)
-    end
-
     local function ReadOwnShout()
-        if not (C_UnitAuras and C_UnitAuras.GetAuraDataBySpellName) then
-            return
+        if not (C_UnitAuras and C_UnitAuras.GetAuraDataBySpellName) or GetTime() - castAt < 1 then
+            return -- (just shouted: the old buff may still be listed)
         end
         if C_Secrets and C_Secrets.ShouldAurasBeSecret then
             local r = C_Secrets.ShouldAurasBeSecret()
@@ -864,7 +872,13 @@ FF.Init("ShoutTracker", function()
             end
         end
         local aura = C_UnitAuras.GetAuraDataBySpellName("player", ShoutName(), "HELPFUL")
-        if issecret(aura) or not aura then
+        if issecret(aura) then
+            return
+        end
+        if not aura then
+            if myEnd and myEnd > GetTime() then -- lost early (died, clicked off)
+                myEnd, alerted = GetTime(), false
+            end
             return
         end
         local exp = aura.expirationTime
@@ -880,6 +894,21 @@ FF.Init("ShoutTracker", function()
         return myEnd ~= nil and (myEnd - GetTime()) <= (db.alertTime or 15)
     end
 
+    -- Time to warn: icon, sound and speech alike
+    local function Due()
+        local combat = UnitAffectingCombat("player")
+        if issecret(combat) then
+            combat = InCombatLockdown()
+        end
+        return IsWarrior() and LoadHere() and not UnitIsDeadOrGhost("player")
+            and (not db.combatOnly or combat) and RebuffDue()
+    end
+
+    -- Buff Reminders: does this one warn before the shout runs out?
+    function M.Reminds()
+        return db.reminder and (db.alertIcon or db.soundAlert or db.tts) and not db.combatOnly and LoadHere()
+    end
+
     local function LSM()
         return LibStub and LibStub("LibSharedMedia-3.0", true)
     end
@@ -887,6 +916,10 @@ FF.Init("ShoutTracker", function()
     local function PlaySound()
         local s = db.sound
         if s == nil or s == "" or s == "None" then
+            return
+        end
+        if s == "RAID_WARNING" then
+            _G.PlaySound(SOUNDKIT.RAID_WARNING, "Master")
             return
         end
         if s:find("[\\/]") then
@@ -934,7 +967,7 @@ FF.Init("ShoutTracker", function()
         if not InCombatLockdown() then
             ReadOwnShout()
         end
-        if db.reminder and RebuffDue() and not alerted then
+        if db.reminder and not alerted and Due() then
             alerted = true
             if db.soundAlert then
                 PlaySound()
@@ -1045,13 +1078,7 @@ FF.Init("ShoutTracker", function()
     local function UpdateAlert()
         local size = db.alertSize or 49
         alert:SetSize(size, size)
-        local combat = UnitAffectingCombat("player")
-        if issecret(combat) then
-            combat = InCombatLockdown()
-        end
-        local due = IsWarrior() and LoadHere() and not UnitIsDeadOrGhost("player")
-            and (not db.combatOnly or combat) and RebuffDue()
-        if not (db.reminder and db.alertIcon and (Preview() or due)) then
+        if not (db.reminder and db.alertIcon and (Preview() or Due())) then
             SetGlow(alert.glowHost, false)
             alert:Hide()
             return
@@ -1103,7 +1130,8 @@ FF.Init("ShoutTracker", function()
             end
             local name = C_Spell and C_Spell.GetSpellName and C_Spell.GetSpellName(id)
             if name and not issecret(name) and name == ShoutName() then
-                myEnd, alerted = GetTime() + ShoutDuration(), false
+                castAt = GetTime()
+                myEnd, alerted = castAt + SHOUT_TIME, false
                 M.Update()
             end
         elseif event == "PLAYER_REGEN_DISABLED" then
@@ -1171,7 +1199,7 @@ FF.Init("ShoutTracker", function()
 
     -- ================= Settings =================
     local SOUNDS = function()
-        local list = { { "None", "None" } }
+        local list = { { "None", "None" }, { "RAID_WARNING", "Raid warning" } }
         local lib = LSM()
         for _, name in ipairs(lib and lib:List("sound") or {}) do
             if name ~= "None" then
@@ -1215,7 +1243,7 @@ FF.Init("ShoutTracker", function()
                 tip = "How see-through the list is out of combat.",
                 dep = function() return not db.combatOnly, "Turn off \"Only in combat\" first." end })
             L:Toggle("Range check", db, "rangeCheck", { onChange = redraw,
-                tip = "Out of combat: dims the names of players more than 20 yards away (Battle Shout's reach). The game blocks this check in combat." })
+                tip = "Out of combat: dims the names of players more than 20 yards away (Battle Shout's reach without Booming Voice). The game blocks this check in combat." })
             L:Slider("Out of range opacity", db, "rangeAlpha", 0, 100, 5, { onChange = redraw, fmt = pct,
                 dep = function() return db.rangeCheck end })
             L:Select("Strata", db, "strata", STRATAS, { width = 140, onChange = redraw })
@@ -1259,7 +1287,7 @@ FF.Init("ShoutTracker", function()
                 tip = "Changes wait until you're out of combat." })
             L:Slider("Padding", db, "pad", 0, 20, 1, { onChange = redraw, fmt = px })
             L:Slider("Corner radius", db, "radius", 0, 20, 1, { onChange = redraw, fmt = px })
-            L:Color("Background", db, "bg", { r = 0, g = 0, b = 0, a = 0.5 }, { alpha = true, reset = true, onChange = redraw })
+            L:Color("Background", db, "bg", { r = 0, g = 0, b = 0, a = 0 }, { alpha = true, reset = true, onChange = redraw })
             L:Half(2)
             L:Header("Names")
             L:Select("Font", db, "font", FF.FontChoices, { width = 180, onChange = redraw })
@@ -1309,7 +1337,7 @@ FF.Init("ShoutTracker", function()
             L:Header("Sound and speech")
             L:Columns(1)
             L:Toggle("Sound alert", db, "soundAlert", { dep = on,
-                tip = "Plays the Sound when it's time to shout again." })
+                tip = "Plays the Sound picked below when it's time to shout again. None = silent." })
             L:Select("Sound", db, "sound", SOUNDS, { width = 180,
                 dep = function() return db.reminder and db.soundAlert end })
             L:Toggle("Text to speech", db, "tts", { dep = on,

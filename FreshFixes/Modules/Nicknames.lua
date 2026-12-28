@@ -56,6 +56,10 @@ FF.Init("Nicknames", function()
         if realmsFrom ~= roster then
             realmsFrom, realms = roster, {}
             realms[squash(norm(GetNormalizedRealmName() or ""))] = true
+            local own = (FF.UnitKey("player") or ""):match("%-(.+)$") -- as our own keys spell it
+            if own then
+                realms[squash(norm(own))] = true
+            end
             for _, r in pairs(roster) do
                 local tail = r.name:match("%s.-%-(.+)$")
                 if tail then
@@ -273,7 +277,8 @@ FF.Init("Nicknames", function()
             end
         end
         for i = 1, 40 do
-            nameRaidFrame(_G["CompactPartyFrameMember" .. i] or _G["CompactRaidFrame" .. i])
+            nameRaidFrame(_G["CompactPartyFrameMember" .. i])
+            nameRaidFrame(_G["CompactRaidFrame" .. i])
         end
     end
 
@@ -351,9 +356,15 @@ FF.Init("Nicknames", function()
         return table.concat(out, "\n")
     end
 
-    -- Our format, and RG Aliases' "Nick - Name1 Name2". -> { {key, display, nick} }
+    -- A character needs both names ("First Surname"), or it never matches
+    local function usable(key)
+        return key and (key:find("^bt:") or key:find(" ", 1, true)) and true or false
+    end
+
+    -- Our format, and "Nick - First Surname, Alt Surname".
+    -- -> { {key, display, nick} }, and the first line that can't be read
     local function parseText(text)
-        local out = {}
+        local out, bad = {}, nil
         for line in (text .. "\n"):gmatch("(.-)\r?\n") do
             line = line:match("^%s*(.-)%s*$")
             if line ~= "" and not line:find("^#") then
@@ -365,20 +376,25 @@ FF.Init("Nicknames", function()
                     end
                 else
                     nick, names = line:match("^(%S+)%s+%-%s+(.+)$")
-                    for n in (names or ""):gmatch("%S+") do
+                    for n in (names or ""):gmatch("[^,]+") do
                         list[#list + 1] = n
                     end
                 end
                 nick = clean(nick)
+                if not nick or #list == 0 then
+                    bad = bad or line
+                end
                 for _, n in ipairs(nick and list or {}) do
                     local key, display = nameKey(n)
-                    if key then
+                    if usable(key) then
                         out[#out + 1] = { key, display, nick }
+                    elseif n:find("%S") then
+                        bad = bad or line
                     end
                 end
             end
         end
-        return out
+        return out, bad
     end
 
     local function exportString()
@@ -504,6 +520,16 @@ FF.Init("Nicknames", function()
         for _, r in pairs(pool) do
             if not ref or r.stamp > ref.stamp then
                 ref = r
+            end
+        end
+        -- someone may have edited their list since: go by what most have
+        local votes, best = {}, 0
+        for _, r in pairs(pool) do
+            if ref and r.stamp == ref.stamp then
+                votes[r.hash] = (votes[r.hash] or 0) + 1
+                if votes[r.hash] > best then
+                    best, ref = votes[r.hash], r
+                end
             end
         end
         ref = ref or myReply()
@@ -728,7 +754,7 @@ FF.Init("Nicknames", function()
         hookWeakAuras()
     end)
     FF.On("ADDON_LOADED", function(_, name)
-        if name == "WeakAuras" then
+        if name == "WeakAuras" or name == "ForeverAuras" then
             hookWeakAuras()
         end
     end)
@@ -779,11 +805,11 @@ FF.Init("Nicknames", function()
         L:Toggle("ElvUI tags  [ff:name]", db, "elvui", { dep = has("ElvUI"), tip = "Adds [ff:name], [ff:name:short] (veryshort/medium/long) and [ff:target]. Reload to apply." })
         L:Toggle("Grid2 status", db, "grid2", { dep = has("Grid2"), tip = "Adds the 'Fresh Fixes Nickname' status for text indicators. Reload to apply." })
         L:Toggle("VuhDo bar names", db, "vuhdo", { dep = has("VuhDo"), tip = "Reload to apply." })
-        L:Toggle("WeakAuras names", db, "weakauras", { dep = has("WeakAuras"), tip = "Reload to apply." })
+        L:Toggle("WeakAuras / ForeverAuras names", db, "weakauras", { dep = has("WeakAuras", "ForeverAuras"), tip = "Reload to apply." })
 
         L:Header("Nickname list")
         local buttons = {
-            { "Edit list", function() FF.Run("nick edit") end, "Nick: First Surname, Alt, BattleTag#1234 - one line per player" },
+            { "Edit list", function() FF.Run("nick edit") end, "Nick: First Surname, Alt Surname - one line per player. BattleTag#1234 works too, on unit frames and tooltips. An officer's push replaces your whole list." },
         }
         if IsInGuild() and isOfficer(me()) then -- officers of your current guild only
             buttons[2] = { "Push to guild", function() FF.Run("nick push") end, "Sends your list to everyone in the guild" }
@@ -797,13 +823,17 @@ FF.Init("Nicknames", function()
         cmd = cmd:lower()
         if cmd == "list" or cmd == "edit" then
             FF.ShowText("Nicknames", toText(), function(text)
+                local list, bad = parseText(text)
+                if bad then
+                    return "Can't read this line: " .. bad:sub(1, 60)
+                end
                 wipe(db.map)
                 wipe(db.names)
-                for _, e in ipairs(parseText(text)) do
+                for _, e in ipairs(list) do
                     setNick(e[1], e[3], e[2])
                 end
                 M.UpdateFrames()
-            end, "Save")
+            end, "Save", "Edit the list, then press Save")
         elseif cmd == "push" then
             if not IsInGuild() then
                 FF.print("You're not in a guild")
@@ -811,6 +841,10 @@ FF.Init("Nicknames", function()
             end
             if not isOfficer(me()) then
                 FF.print("Only officers can push nicknames to the guild")
+                return
+            end
+            if next(db.map) == nil then
+                FF.print("Your nickname list is empty: nothing to push")
                 return
             end
             db.stamp = GetServerTime()
@@ -825,7 +859,16 @@ FF.Init("Nicknames", function()
                 FF.print("Usage: /ff nick set First Surname = Nick   (or Name#1234 = Nick)")
                 return
             end
-            setNick(key, clean(nick), display)
+            if not usable(key) then
+                FF.print("Use the character's first and last name, e.g. /ff nick set Nik Palatoo = Nik")
+                return
+            end
+            nick = clean(nick)
+            if not nick then
+                FF.print("That nickname is too long (24 letters at most)")
+                return
+            end
+            setNick(key, nick, display)
             M.UpdateFrames()
         else
             print("  /ff nick edit - edit the list (Nick: First Surname, Alt, BattleTag#1234)")

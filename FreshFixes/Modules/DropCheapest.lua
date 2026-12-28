@@ -65,7 +65,7 @@ FF.Init("DropCheapest", function()
     local function bagFree()
         local free, total = 0, 0
         for bag = 0, NUM_BAG_SLOTS or 4 do
-            local n = numSlots(bag) or 0
+            local n = not specialBag(bag) and numSlots(bag) or 0 -- a quiver or soul bag takes no loot
             total = total + n
             for slot = 1, n do
                 if not C_Container.GetContainerItemInfo(bag, slot) then free = free + 1 end
@@ -167,8 +167,8 @@ FF.Init("DropCheapest", function()
             FF.print("Clear your cursor first")
             return
         end
-        local link, _, _, locked = slotInfo(it.bag, it.slot)
-        if link ~= it.link or locked or isQuest(it.bag, it.slot) then
+        local link, count, _, locked = slotInfo(it.bag, it.slot)
+        if link ~= it.link or (tonumber(count) or 1) ~= it.count or locked or isQuest(it.bag, it.slot) then
             FF.print("Bags changed, try again")
             M.Refresh()
             return
@@ -216,8 +216,13 @@ FF.Init("DropCheapest", function()
         elseif arg == "toggle" then
             db.button = not db.button
             M.Apply()
-        else
+        elseif arg == "show" then
+            db.button = true
+            M.Apply()
+        elseif arg == "" then
             M.Drop()
+        else
+            FF.print("/ff drop deletes the cheapest junk item. Window: /ff drop show, hide or toggle")
         end
     end, "delete the cheapest junk item ('drop toggle' shows / hides the window)")
 
@@ -277,6 +282,8 @@ FF.Init("DropCheapest", function()
             GameTooltip:Hide()
         end)
         b:SetScript("OnClick", function(self)
+            -- another item just slid under the cursor: ignore a double-click
+            if GetTime() < (self.hold or 0) then return end
             if self.it and not self.it.sample then dropItem(self.it) end
         end)
         icons[i] = b
@@ -348,7 +355,15 @@ FF.Init("DropCheapest", function()
                 b.price:SetPoint("TOP", win, "TOPLEFT", x + ICON / 2, y - ICON - 1)
                 b.price:SetWidth(math.max(ICON + GAP * 2, 40))
                 if it then
+                    local old = b.it
+                    local new = not old or old.bag ~= it.bag or old.slot ~= it.slot or old.link ~= it.link
                     b.it = it
+                    if new and b:IsMouseOver() then
+                        b.hold = GetTime() + 0.6
+                        if GameTooltip:IsOwned(b) then
+                            b:GetScript("OnEnter")(b) -- the tooltip names what a click deletes
+                        end
+                    end
                     b.tex:SetTexture(it.texture or "Interface\\Icons\\INV_Misc_QuestionMark")
                     b.tex:SetVertexColor(1, 1, 1, 1)
                     b.tex:Show()
@@ -416,7 +431,7 @@ FF.Init("DropCheapest", function()
                 return
             end
             if not db.button then
-                FF.print("Drop cheapest: nothing to preview - turn on 'Show the drop window' first.")
+                FF.print("Drop cheapest: the window is hidden, type /ff drop show first.")
                 return
             end
             sample = {}
@@ -450,13 +465,13 @@ FF.Init("DropCheapest", function()
                 end
             end,
             tip = "Off by default. On leaves only the bag count, icons, and prices.",
-            dep = function() return db.button end,
+            dep = function() return db.button, "The window is hidden. Type /ff drop show." end,
         })
         L:Slider("Icons to show", db, "showCount", 1, 12, 1, {
             onChange = M.Apply,
             fmt = function(v) return tostring(v) end,
             tip = "Exactly this many icon slots. Frame width follows the count.",
-            dep = function() return db.button end,
+            dep = function() return db.button, "The window is hidden. Type /ff drop show." end,
         })
         L:Select("Highest quality to consider", db, "maxQuality", {
             { 0, "Poor (grey) only" },
@@ -464,6 +479,7 @@ FF.Init("DropCheapest", function()
         }, { onChange = M.Refresh })
         L:Toggle("Skip soulbound items (above grey)", db, "skipBound", {
             onChange = M.Refresh,
+            dep = function() return db.maxQuality > 0, "Only grey items are considered." end,
         })
     end)
 end)

@@ -84,7 +84,7 @@ FF.Init("NpcMarks", function()
     local lastGuid, lastTime = nil, 0
     local function onMouseover()
         local held = MODS[db.modifier] or MODS.SHIFT
-        if not held() or not next(byNpc) then return end
+        if FF.marksBlocked or not held() or not next(byNpc) then return end
         if not UnitExists("mouseover") or UnitIsPlayer("mouseover") or UnitIsDead("mouseover") then return end
         local id = npcID("mouseover")
         local marks = id and byNpc[id]
@@ -92,7 +92,10 @@ FF.Init("NpcMarks", function()
         local current = GetRaidTargetIndex("mouseover")
         if not readable(current) then return end
         for _, m in ipairs(marks) do
-            if current == m then return end
+            if current == m then
+                placed[m] = guidOf("mouseover") -- someone else's marker counts too
+                return
+            end
         end
         local guid = guidOf("mouseover")
         if not guid then return end

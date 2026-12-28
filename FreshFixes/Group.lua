@@ -32,9 +32,23 @@ function FF.UnitByKey(key)
     return loose
 end
 
+-- The game may not let add-ons set raid markers: after the first refusal stop
+-- trying, instead of a "blocked" message for every attempt.
+local function markBlocked(_, addon, fn)
+    if addon == "FreshFixes" and type(fn) == "string" and fn:find("SetRaidTarget", 1, true) and not FF.marksBlocked then
+        FF.marksBlocked = true
+        FF.print("The game doesn't let add-ons set raid markers, so automatic marking is off. Use Marker Wheels instead.")
+    end
+end
+FF.On("ADDON_ACTION_FORBIDDEN", markBlocked)
+FF.On("ADDON_ACTION_BLOCKED", markBlocked)
+
 -- Leader or assistant. No key = the player.
 function FF.IsGroupLead(key)
-    local u = key and FF.UnitByKey(key) or "player"
+    local u = "player"
+    if key then
+        u = FF.UnitByKey(key) -- nil: not in the group
+    end
     return u and (UnitIsGroupLeader(u) or UnitIsGroupAssistant(u)) or false
 end
 
@@ -318,6 +332,7 @@ end
 
 -- Visible group unit frames, gathered once per pass (the full frame walk is
 -- only a fallback when no known raid-frame names are found).
+local lastWalk = -10
 function FF.GroupUnitFrames()
     local found, seen = {}, {}
     local function try(f)
@@ -352,7 +367,8 @@ function FF.GroupUnitFrames()
             if n and (n:find("^ElvUF_Raid") or n:find("^ElvUF_Party")) then try(f) end
         end
     end
-    if #found == 0 then
+    if #found == 0 and GetTime() - lastWalk >= 10 then -- the walk is slow: not on every pass
+        lastWalk = GetTime()
         -- Action buttons aimed at a unit (Fresh Fixes' consume bar, item or
         -- spell buttons) are not unit frames: only unit buttons that target
         -- or open the unit menu count

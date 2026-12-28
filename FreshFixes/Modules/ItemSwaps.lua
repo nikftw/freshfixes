@@ -52,7 +52,7 @@ FF.Init("ItemSwaps", function()
         [8]  = { name = "Boots",     inv = "FeetSlot",          bar = "OWN" },
     }
     for _, d in pairs(SLOT) do  -- the empty-slot picture
-        local ok, _, tex = pcall(GetInventorySlotInfo, d.inv)
+        local ok, _, tex = pcall(C_PaperDollInfo.GetInventorySlotInfo, d.inv)
         d.tex = ok and tex or "Interface\\PaperDoll\\UI-PaperDoll-Slot-Ranged"
     end
     local DEFAULTS = {
@@ -616,6 +616,10 @@ FF.Init("ItemSwaps", function()
             end
             return
         end
+        if UnitIsDeadOrGhost("player") then -- gear can't change while dead: keep it for later
+            C_Timer.After(5, function() FlushPending(attempt) end)
+            return
+        end
         local remaining = false
         for slotID, link in pairs(pending) do
             local wantID = GetItemInfoInstant(link)
@@ -831,7 +835,7 @@ FF.Init("ItemSwaps", function()
     end
 
     local function AutoSwapTick()
-        if not db or InCombat() then return end
+        if not db or InCombat() or UnitIsDeadOrGhost("player") then return end
         local now = GetTime()
         for _, slot in ipairs(TRINKETS) do
             local cur = GetInventoryItemID("player", slot)

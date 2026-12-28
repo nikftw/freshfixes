@@ -23,9 +23,10 @@ FF.Init("Summon", function()
     local ritualName = spellName(RITUAL_ID) or "Ritual of Summoning"
 
     -- C_ChatInfo.SendChatMessage replaces the deprecated global on Forever.
-    -- Skip while chat messaging is locked down (encounters); never error.
+    -- Skip during boss fights (the lockdown flag itself can be up for a whole
+    -- raid map while chat still works); never error.
     local function send(msg, channel, target)
-        if C_ChatInfo.InChatMessagingLockdown and C_ChatInfo.InChatMessagingLockdown() then
+        if C_InstanceEncounter.IsEncounterInProgress() then
             return
         end
         pcall(C_ChatInfo.SendChatMessage or SendChatMessage, msg, channel, nil, target)
@@ -171,13 +172,15 @@ FF.Init("Summon", function()
                 queue[key] = nil
             end
         end
-        refresh()
+        if win and win:IsShown() then -- closed with the x: stays closed until someone asks
+            refresh()
+        end
     end
 
     local lastAnnounce = 0
     local casts = CreateFrame("Frame")
     casts:SetScript("OnEvent", function(_, _, _, _, spellID)
-        if not db.announce or not readable(spellID) then
+        if not readable(spellID) then
             return
         end
         -- By name only for our own spellbook spell, so clicking another
@@ -208,7 +211,13 @@ FF.Init("Summon", function()
                 refresh()
             end
         end
-        local channel = db.channel ~= "auto" and db.channel or (IsInRaid() and "RAID" or "PARTY")
+        if not db.announce then
+            return
+        end
+        local channel = db.channel
+        if channel == "auto" or channel == "RAID" then
+            channel = IsInRaid() and "RAID" or "PARTY"
+        end
         if target then
             send((db.message:gsub("%%t", (target:gsub("%%", "%%%%")))), channel)
             if db.whisper and whisperTo then
@@ -227,7 +236,7 @@ FF.Init("Summon", function()
         local active = isWarlock and (db.inRaids or not FF.InRaidInstance())
         casts:UnregisterAllEvents()
         chat:UnregisterAllEvents()
-        if active and db.announce then
+        if active and (db.announce or db.queue) then -- the queue drops who I summon
             casts:RegisterUnitEvent("UNIT_SPELLCAST_START", "player")
             casts:RegisterUnitEvent("UNIT_SPELLCAST_CHANNEL_START", "player")
         end

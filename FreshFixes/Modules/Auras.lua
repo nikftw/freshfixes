@@ -144,10 +144,6 @@ FF.Init("Auras", function()
         return t.names[1] or t.name
     end
 
-    function P.ChatLocked()
-        return C_ChatInfo.InChatMessagingLockdown and C_ChatInfo.InChatMessagingLockdown() == true or false
-    end
-
     function P.InEncounter()
         if inEncounter then
             return true
@@ -219,7 +215,7 @@ FF.Init("Auras", function()
             if type(v) ~= "string" then
                 return nil
             end
-            v = trim((v:gsub("|", "/"):gsub("%c", " ")))
+            v = trim((v:sub(1, max * 4):gsub("|", "/"):gsub("%c", " ")))
             if #v > max then
                 v = v:sub(1, max)
             end
@@ -248,7 +244,8 @@ FF.Init("Auras", function()
         P.ValidId = validId
 
         -- Returns a new, clean trigger or nil, reason
-        function P.Clean(s)
+        -- keep: a saved one of ours that isn't finished stays, switched off
+        function P.Clean(s, keep)
             if type(s) ~= "table" then
                 return nil, "not a trigger"
             end
@@ -318,7 +315,10 @@ FF.Init("Auras", function()
             local chat = cleanText(s.chat, 80)
             t.chat = chat ~= "" and chat or nil
             if t.match == "spell" and #t.spells == 0 and #t.names == 0 then
-                return nil, t.name .. ": needs a spell ID or name"
+                if not keep then
+                    return nil, t.name .. ": needs a spell ID or name"
+                end
+                t.on = false
             end
             t.rev = 0
             return t
@@ -337,8 +337,10 @@ FF.Init("Auras", function()
 
         function P.Pack(list)
             local out = {}
-            for i, t in ipairs(list) do
-                out[i] = P.Export(t)
+            for _, t in ipairs(list) do
+                if P.Clean(t) then -- one unfinished trigger would spoil the whole string
+                    out[#out + 1] = P.Export(t)
+                end
             end
             return { triggers = out }
         end
@@ -387,6 +389,7 @@ FF.Init("Auras", function()
                     P.Quiet()
                     updated = updated + 1
                 elseif #db.triggers < MAX_TRIGGERS then
+                    t.rev = (P.lastRev and P.lastRev[t.id] or -1) + 1 -- deleted before: not its old slots
                     db.triggers[#db.triggers + 1] = t
                     added = added + 1
                 end
@@ -423,7 +426,7 @@ FF.Init("Auras", function()
     do
         local clean = {}
         for _, s in ipairs(db.triggers) do
-            local t = P.Clean(s)
+            local t = P.Clean(s, true)
             if t then
                 t.source = type(s.source) == "string" and P.CleanText(s.source, 40) or nil
                 t.rev = type(s.rev) == "number" and s.rev or 0
@@ -484,7 +487,10 @@ FF.Init("Auras", function()
             local out = { secret = false }
             for i = 1, 40 do
                 local ok, a = pcall(C_UnitAuras.GetAuraDataByIndex, unit, i, filter)
-                if not ok or not a then
+                if not ok then
+                    out.secret = true -- refused: can't tell what's there
+                    break
+                elseif not a then
                     break
                 end
                 local id = readable(a) and a.spellId
@@ -624,7 +630,9 @@ FF.Init("Auras", function()
             end
             if not scheduled then
                 scheduled = true
-                C_Timer.After(0.1, P.Flush)
+                -- hidden auras tell us nothing: look less often then
+                local s = C_Secrets and C_Secrets.ShouldAurasBeSecret and C_Secrets.ShouldAurasBeSecret()
+                C_Timer.After((not readable(s) or s) and 1 or 0.1, P.Flush)
             end
         end
 
@@ -684,7 +692,7 @@ FF.Init("Auras", function()
             local q = queue[id]
             queue[id] = nil
             local t = q and byId[id]
-            if not t or P.ChatLocked() then
+            if not t or P.InEncounter() then
                 return -- boss fight: addon chat is blocked, skip silently
             end
             local now = GetTime()
@@ -725,7 +733,7 @@ FF.Init("Auras", function()
                 lastSound[t.id] = now
                 FF.PlaySound(t.sound)
             end
-            if (t.rw or t.say or t.yell) and not P.ChatLocked() then
+            if (t.rw or t.say or t.yell) and not P.InEncounter() then
                 local q = queue[t.id]
                 if not q then
                     q = { who = {}, info = info }
@@ -996,8 +1004,10 @@ FF.Init("Auras", function()
                 return
             end
             local primary, n = P.Primary(P.States(t))
-            local show = t.on and primary and (t.warn or t.icon or t.count ~= "off")
-                and (fake[t.id] or not P.ClientDraws(t))
+            -- the game's own row only knows spell IDs: a match by name is ours to show
+            local theirs = primary and not fake[t.id] and P.ClientDraws(t)
+                and (t.match ~= "spell" or idx[t.id].ids[primary.id])
+            local show = t.on and primary and (t.warn or t.icon or t.count ~= "off") and not theirs
             if not show then
                 r.primary = nil
                 if r.parts:IsShown() then
@@ -1113,10 +1123,7 @@ FF.Init("Auras", function()
             if not win then
                 win = FF.ListWindow("AuraList", "Who has it", 220, 30, true)
                 win.rightWidth = 54
-                if not (FF.core.pos and FF.core.pos.AuraList) then
-                    win:ClearAllPoints()
-                    win:SetPoint("TOPLEFT", UIParent, "CENTER", 260, 120)
-                end
+                FF.RestorePosition(win, "AuraList", "TOPLEFT", UIParent, "CENTER", 260, 120)
             end
             win.locked = db.locked
             return win
@@ -1618,6 +1625,16 @@ FF.Init("Auras", function()
         end
     end
 
+    -- Someone else is behind this unit now
+    function P.Forget(unit)
+        for id, s in pairs(st) do
+            if s[unit] then
+                s[unit] = nil
+                drawDirty[id] = true
+            end
+        end
+    end
+
     ev:SetScript("OnEvent", function(_, event, unit)
         if event == "UNIT_AURA" then
             if not readable(unit) or type(unit) ~= "string" then
@@ -1626,10 +1643,12 @@ FF.Init("Auras", function()
                 P.Dirty(unit)
             end
         elseif event == "PLAYER_TARGET_CHANGED" then
+            P.Forget("target")
             P.RefreshUnit("target")
             P.Dirty("target")
         elseif event == "INSTANCE_ENCOUNTER_ENGAGE_UNIT" then
             for _, u in ipairs(BOSS) do
+                P.Forget(u)
                 P.RefreshUnit(u)
                 P.Dirty(u)
             end
@@ -1649,6 +1668,8 @@ FF.Init("Auras", function()
             C_Timer.After(1, P.Pending)
         elseif event == "PLAYER_REGEN_ENABLED" then
             P.Pending()
+            P.Quiet() -- what was hidden shows up now: no alarms for old news
+            P.DirtyAll()
         end
     end)
 
@@ -1723,6 +1744,8 @@ FF.Init("Auras", function()
         function P.Delete(id)
             for i, t in ipairs(db.triggers) do
                 if t.id == id then
+                    P.lastRev = P.lastRev or {}
+                    P.lastRev[id] = t.rev or 0
                     table.remove(db.triggers, i)
                     st[id], fake[id] = nil, nil
                     P.Apply()
@@ -1774,7 +1797,7 @@ FF.Init("Auras", function()
                 return
             end
             FF.Send("A", "S" .. P.ExportString(list), "GROUP")
-            if P.ChatLocked() then
+            if P.InEncounter() then
                 FF.print("Boss fight in progress: the triggers go out when it ends")
             else
                 FF.print(("Shared %d aura trigger(s) with the group"):format(#list))
@@ -2190,7 +2213,7 @@ FF.Init("Auras", function()
                     anyone("hsBloom", "Bloom", { 1288559 }, "CURE %who"),
                     anyone("hsBrambles", "Crushing Brambles", { 1271000, 1270998 }, "FREE %who"),
                     -- Sylvestris Dusksong & Stormwraith
-                    anyone("hsSting", "Serpent Sting", { 1287976 }, "CURE %who", { rw = false }),
+                    anyone("hsSting", "Serpent Sting", { 1287976 }, "HEAL %who", { rw = false }),
                     -- Old Gloomlurker
                     anyone("hsCyclone", "Cyclonic Winds", { 1289941 }, "HEAL %who", { rw = false }),
                     tank("hsRevolt", "Revolting Strike (tank)", { 1271844 }, 4),

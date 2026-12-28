@@ -14,9 +14,13 @@ local KIND, SCHEMA = "PROFILE", 1
 local DEFAULT_NAME = "Default"
 local META = { saveFormat = true, profiles = true, profileOf = true, activeProfile = true, defaultProfile = true, pendingApply = true }
 local DATA = {
-    nicknames = { map = true, names = true },
+    nicknames = { map = true, names = true, stamp = true },
     -- Raid assignment state — kept across reload, not part of a settings profile
     blessings = { assign = true, normal = true },
+    qol = { oldCVars = true },
+    cooldowns = { saved = true }, -- cooldowns running at logout
+    graphics = { originals = true }, -- this PC's values from before Fresh Fixes
+    consumes = { charSpecs = true, talentFix = true }, -- per character
 }
 
 local function copy(v)
@@ -77,7 +81,14 @@ local function apply(profile)
         end
     end
     FreshFixesDB.core = FreshFixesDB.core or {}
-    FreshFixesDB.core.modules = FreshFixesDB.core.modules or {}
+    -- (a hand-made import can hold anything)
+    local core = FreshFixesDB.core
+    if type(core.modules) ~= "table" then
+        core.modules = {}
+    end
+    if type(core.pos) ~= "table" then
+        core.pos = nil
+    end
 end
 
 -- Forever's UnitName is only the first name ("Nik"), so two characters
@@ -295,7 +306,7 @@ FF.Init("Profiles", function()
                     if not name then
                         return err
                     end
-                    FF.print(("Imported profile %s - pick it under This character to use it."):format(name))
+                    FF.print(("Imported profile %s - pick it under Profile for this character to use it."):format(name))
                     FF.RebuildSettings("Profiles")
                 end)
             end },
@@ -309,7 +320,7 @@ FF.Init("Profiles", function()
         L:Header("Frame positions")
         L:Buttons({
             { "Move frames", function() FF.Run("move") end,
-                "Drag, snap and nudge every Fresh Fixes frame at once (/ff move). Esc or Done to finish." },
+                "Drag, snap and nudge every Fresh Fixes frame shown so far this session (/ff move). Esc or Done to finish." },
         })
 
         -- the other sections of this page

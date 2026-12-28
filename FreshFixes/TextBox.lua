@@ -65,10 +65,10 @@ end
 -- Export: FF.ShowText("Title", text)
 -- Import: FF.ShowText("Title", "", function(text) ... end, "Import")
 --   the callback may return an error string to keep the window open.
-function FF.ShowText(title, text, onAccept, acceptLabel)
+function FF.ShowText(title, text, onAccept, acceptLabel, status)
     box = box or build()
     box.title:SetText(title)
-    box.status:SetText(onAccept and ("Paste a string, then press " .. (acceptLabel or "Import"))
+    box.status:SetText(status or onAccept and ("Paste a string, then press " .. (acceptLabel or "Import"))
         or "Ctrl+A, Ctrl+C to copy")
     box.onAccept = onAccept and function(t)
         local err = onAccept(t)

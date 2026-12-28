@@ -71,11 +71,13 @@ FF.Init("PullTimer", function()
 
     -- Countdown --------------------------------------------------------------
     local endTime, shown -- shown = last whole second drawn
+    local ticked -- last second that made a sound
+    local previewing
     local driver = CreateFrame("Frame")
     driver:Hide()
 
     local function stop()
-        endTime, shown = nil, nil
+        endTime, shown, ticked, previewing = nil, nil, nil, nil
         driver:Hide()
         bar:Hide()
         big:Hide()
@@ -99,13 +101,14 @@ FF.Init("PullTimer", function()
         if n == 0 then
             bar.label:SetText("Pull!")
         end
-        if db.tick > 0 and n <= db.tick then
+        if db.tick > 0 and n <= db.tick and n ~= ticked then
+            ticked = n
             FF.PlaySound(n == 0 and "UI_COUNTDOWN_FINISHED" or "UI_COUNTDOWN_TIMER")
         end
     end)
 
     local function start(left, total, who)
-        endTime, shown = GetTime() + left, nil
+        endTime, shown, ticked, previewing = GetTime() + left, nil, nil, nil
         bar:SetMinMaxValues(0, math.max(total, left))
         bar:SetValue(left)
         bar.label:SetText(who and "Pull (" .. who .. ")" or "Pull")
@@ -115,6 +118,7 @@ FF.Init("PullTimer", function()
 
     FF.On("START_PLAYER_COUNTDOWN", function(_, _, left, total, _, name)
         if not (readable(left) and readable(total)) or not ours() then
+            stop() -- (an earlier one of ours)
             return -- Blizzard's timer or the boss mod shows it
         end
         if left > 0 then
@@ -129,7 +133,7 @@ FF.Init("PullTimer", function()
     if TimerTracker_StartTimerOfType then
         -- Only Hide(): changing the timer's fields would taint Blizzard's code
         hooksecurefunc("TimerTracker_StartTimerOfType", function(self, timerType, left)
-            if timerType ~= TYPE or M.testing or not readable(left) or not ours() then
+            if self ~= TimerTracker or timerType ~= TYPE or not readable(left) or not ours() then
                 return
             end
             for _, t in pairs(self.timerList) do
@@ -152,7 +156,7 @@ FF.Init("PullTimer", function()
             FF.print("Only the raid leader or an assistant can start a pull timer")
             return
         end
-        if IsEncounterInProgress() then
+        if C_InstanceEncounter.IsEncounterInProgress() then
             FF.print("Pull timers don't work during a boss fight")
             return
         end
@@ -179,15 +183,40 @@ FF.Init("PullTimer", function()
     end
     FF.Command("pull", pull, "start a pull timer for the group: pull 10 (pull 0 cancels)")
 
+    -- Blizzard's look is previewed on a tracker of our own: its real one must
+    -- not be started from add-on code
+    local sample
+    local function stopSample()
+        local on
+        for _, t in pairs(sample and sample.timerList or {}) do
+            if not t.isFree then
+                on = true
+                FreeTimerTrackerTimer(t)
+                t:Hide()
+            end
+        end
+        return on
+    end
     function M.Preview()
+        if stopSample() then
+            return
+        end
         if endTime then
-            stop()
+            if previewing then
+                stop()
+            else
+                FF.print("A pull timer is running")
+            end
         elseif db.style ~= "blizzard" then
             start(db.last + 5, db.last + 5, "preview")
+            previewing = true
         elseif TimerTracker_StartTimerOfType then
-            M.testing = true
-            TimerTracker_StartTimerOfType(TimerTracker, TYPE, 12, 12, false)
-            M.testing = nil
+            if not sample then
+                sample = CreateFrame("Frame", "FreshFixesTimerTracker", UIParent)
+                sample:SetAllPoints()
+                sample.timerList = {}
+            end
+            TimerTracker_StartTimerOfType(sample, TYPE, 12, 12, false)
         end
     end
 
@@ -195,10 +224,7 @@ FF.Init("PullTimer", function()
         style()
         if endTime then
             shown = nil
-            bar:SetShown(db.style == "bar" or db.style == "both")
-            if db.style == "blizzard" then
-                stop()
-            end
+            bar:SetShown(db.style ~= "numbers") -- (Blizzard's takes over at the next pull)
         end
     end
     style()
@@ -208,18 +234,17 @@ FF.Init("PullTimer", function()
             return v .. "s"
         end
         local function hasBar()
-            return db.style == "bar" or db.style == "both"
+            return db.style == "bar" or db.style == "both", "Set Style to Bar or Bar and big numbers first."
         end
         local function hasNumbers()
-            return db.style == "numbers" or db.style == "both"
+            return db.style == "numbers" or db.style == "both", "Set Style to Big numbers or Bar and big numbers first."
         end
         local function custom()
-            return db.style ~= "blizzard"
+            return db.style ~= "blizzard", "Not used with Blizzard's countdown."
         end
         L:Header("Pull Timer")
         L:Desc("Type /pull 10 to start a 10 second countdown for the whole group, /pull 0 to cancel it. In a raid only the leader and assistants can. Everyone sees it, also without Fresh Fixes.")
         L:Buttons({
-            { "Preview", M.Preview, "Only on your screen; press again to stop" },
             { "Move", function() FF.MoveMode(true) end, "Drag the bar and the numbers where you want them" },
             { "Start pull", function() pull("") end, "Starts a real pull timer for your group" },
             { "Cancel pull", function() pull("0") end },
@@ -247,7 +272,7 @@ FF.Init("PullTimer", function()
         L:Header("Big numbers")
         L:Slider("Size", db, "size", 30, 200, 2, { onChange = M.Apply, dep = hasNumbers })
         L:Slider("With the bar, show for the last", db, "last", 3, 30, 1, { fmt = secs, dep = function()
-            return db.style == "both"
+            return db.style == "both", "Set Style to Bar and big numbers first."
         end })
         L:Color("Number colour", db, "numberColor", db.numberColor, { onChange = M.Apply, dep = hasNumbers })
     end)

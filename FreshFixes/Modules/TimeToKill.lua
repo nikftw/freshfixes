@@ -257,6 +257,7 @@ FF.Init("TimeToKill", function()
 
     -- Tracking ---------------------------------------------------------------
     local encStart, combatStart
+    local lateStart -- reloaded mid-fight: the real start isn't known
     local track = { reset = true }
     local st, sf = {}, {} -- sample times, health fractions
     local lastGood = 0
@@ -266,12 +267,7 @@ FF.Init("TimeToKill", function()
         track.t0, track.f0 = nil, nil
         wipe(st)
         wipe(sf)
-        local start = now
-        if isBoss(unit) then
-            start = encStart or combatStart or now
-        elseif combatStart and combatStart > now then
-            start = combatStart
-        end
+        local start = isBoss(unit) and encStart or combatStart or now
         track.start = math.min(start, now)
     end
 
@@ -350,7 +346,7 @@ FF.Init("TimeToKill", function()
             end
             renderPlain(nameOf(unit), rem)
             good(now)
-        elseif curves and elapsed >= db.minSeconds and elapsed > 0 then
+        elseif curves and not lateStart and elapsed >= db.minSeconds and elapsed > 0 then
             rebuild(elapsed)
             if pcall(drawSecret, unit, nameOf(unit)) then
                 good(now)
@@ -400,16 +396,16 @@ FF.Init("TimeToKill", function()
 
     -- Fight start: the encounter (bosses) or entering combat
     if InCombatLockdown() then
-        combatStart = GetTime()
+        combatStart, lateStart = GetTime(), true
     end
     FF.On("ENCOUNTER_START", function()
-        encStart, track.reset = GetTime(), true
+        encStart, track.reset, lateStart = GetTime(), true, nil
     end)
     FF.On("ENCOUNTER_END", function()
         encStart = nil
     end)
     FF.On("PLAYER_REGEN_DISABLED", function()
-        combatStart, track.reset = GetTime(), true
+        combatStart, track.reset, lateStart = GetTime(), true, nil
         stopPreview()
     end)
     FF.On("PLAYER_REGEN_ENABLED", function()

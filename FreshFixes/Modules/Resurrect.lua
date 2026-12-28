@@ -63,10 +63,13 @@ FF.Init("Resurrect", function()
         return (u:find("^raid%d+$") or u:find("^party%d$")) and not UnitIsUnit(u, "player") or false
     end
 
-    -- Encounter chat lockdown: addon messages would only go out after the
-    -- fight, when the cast is long over
-    local function chatLocked()
-        return C_ChatInfo.InChatMessagingLockdown and C_ChatInfo.InChatMessagingLockdown() or false
+    -- "First Surname" (UnitName gives the two apart)
+    local function fullName(u)
+        local d = FF.UnitIdentity(u)
+        return d and d:match("^[^%-]+")
+    end
+    local function short(name)
+        return name and name:match("^%S+")
     end
 
     local casts = {} -- [caster unit name] = { caster, class, target, startT, endT, guid, done, stopT }
@@ -105,6 +108,7 @@ FF.Init("Resurrect", function()
                 M.Refresh()
             end
         end)
+        display:SetScale(db.scale)
         display:Hide()
     end
 
@@ -162,14 +166,21 @@ FF.Init("Resurrect", function()
         table.sort(list, function(a, b)
             return a.endT < b.endT
         end)
+        display:SetWidth(db.width)
+        display:SetScale(db.scale)
         if not (sample or windowOpen()) or #list == 0 then
-            if not display.unlocked then
+            if display.unlocked then -- only the bar to drag
+                for _, r in ipairs(rows) do
+                    r:Hide()
+                end
+                display.title:SetText("Resurrections - drag me")
+                display.bar:Show()
+                display:SetHeight(ROW)
+            else
                 display:Hide()
             end
             return
         end
-        display:SetWidth(db.width)
-        display:SetScale(db.scale)
         local titled = db.showTitle or display.unlocked
         display.bar:SetShown(titled)
         display.title:SetText(display.unlocked and "Resurrections - drag me" or "Resurrections")
@@ -195,7 +206,7 @@ FF.Init("Resurrect", function()
             local pct = c.done and 1 or math.max(0, math.min(1, (now - c.startT) / total))
             r.fill:SetWidth(math.max(1, db.width * pct))
             r.fill:SetColorTexture(1, 1, 1, c.done and 0.16 or 0.1) -- neutral bar
-            r.text:SetText(FF.ClassColor(c.class, c.caster) .. " > " .. FF.ClassColor(c.targetClass, c.target or "?"))
+            r.text:SetText(FF.ClassColor(c.class, short(c.caster)) .. " > " .. FF.ClassColor(c.targetClass, short(c.target) or "?"))
             r.time:SetText(c.done and "done" or ("%d"):format(math.ceil(math.max(0, c.endT - now))))
             r:Show()
             y = y - rowH
@@ -229,7 +240,10 @@ FF.Init("Resurrect", function()
         if not db.announce or not IsInGroup() then
             return
         end
-        local channel = db.channel ~= "auto" and db.channel or (IsInRaid() and "RAID" or "PARTY")
+        local channel = db.channel
+        if channel == "auto" or channel == "RAID" then
+            channel = IsInRaid() and "RAID" or "PARTY"
+        end
         local msg = db.message:gsub("%%t", target or "someone")
         pcall(sendChat, msg, channel)
         if db.whisper and (whisperTo or target) then
@@ -243,13 +257,18 @@ FF.Init("Resurrect", function()
     -- incoming res that no bar shows yet (INCOMING_RESURRECT_CHANGED fills
     -- it in later when the cast start came first).
     local sentTarget, sentGUID -- name and cast from our last SENT res
+    -- by full name, or by first name when only one member has it
     local function unitFor(name)
+        local found, n = nil, 0
         for _, u in ipairs(FF.GroupUnits()) do
-            local n = UnitName(u)
-            if readable(n) and n == name then
+            local full = fullName(u)
+            if full and full == name then
                 return u
+            elseif full and short(full) == name then
+                found, n = u, n + 1
             end
         end
+        return n == 1 and found or nil
     end
     local function taken()
         local t = {}
@@ -266,16 +285,17 @@ FF.Init("Resurrect", function()
     end
     local function guessTarget(unit)
         local t = unit .. "target"
-        if UnitExists(t) and UnitIsDeadOrGhost(t) then
-            local n = UnitName(t)
-            if readable(n) then
+        -- a group member: not the boss corpse they still have targeted
+        if UnitExists(t) and UnitIsPlayer(t) and (UnitInParty(t) or UnitInRaid(t)) and UnitIsDeadOrGhost(t) then
+            local n = fullName(t)
+            if n then
                 return n, select(2, UnitClass(t))
             end
         end
         local busy = taken()
         for _, u in ipairs(FF.GroupUnits()) do
-            local n = UnitName(u)
-            if readable(n) and not busy[n] and UnitIsDeadOrGhost(u) and incoming(u) then
+            local n = fullName(u)
+            if n and not busy[n] and UnitIsDeadOrGhost(u) and incoming(u) then
                 return n, select(2, UnitClass(u))
             end
         end
@@ -287,8 +307,8 @@ FF.Init("Resurrect", function()
         C_Timer.After(0.5, function()
             if casts[caster] == c and not c.done then
                 casts[caster] = nil
-                if c.told and IsInGroup() and not chatLocked() then
-                    FF.Send("Y", "X", "GROUP")
+                if c.told and IsInGroup() then
+                    FF.SendNow("Y", "X", "GROUP")
                 end
             end
         end)
@@ -308,8 +328,8 @@ FF.Init("Resurrect", function()
             if not isGroupUnit(unit) or not UnitIsDeadOrGhost(unit) or not incoming(unit) then
                 return
             end
-            local n = UnitName(unit)
-            if not readable(n) or taken()[n] then
+            local n = fullName(unit)
+            if not n or taken()[n] then
                 return
             end
             local best
@@ -331,8 +351,8 @@ FF.Init("Resurrect", function()
             return
         end
         guid = readable(guid) and guid or nil
-        local caster = UnitName(unit)
-        if not caster or not readable(caster) then
+        local caster = fullName(unit)
+        if not caster then
             return
         end
         local mine = unit == "player"
@@ -349,6 +369,7 @@ FF.Init("Resurrect", function()
                 whisperTo = sentTarget
                 target = sentTarget:match("^[^%-]+")
                 local tu = unitFor(target)
+                target = tu and fullName(tu) or target
                 targetClass = tu and select(2, UnitClass(tu))
             else
                 target, targetClass = guessTarget(unit)
@@ -369,9 +390,8 @@ FF.Init("Resurrect", function()
             if mine and myAnnounced ~= (guid or s) then
                 myAnnounced = guid or s
                 announce(target, whisperTo)
-                if IsInGroup() and target and not chatLocked() then
-                    c.told = true
-                    FF.Send("Y", ("S%s:%d"):format(target, math.floor((e - s) * 1000)), "GROUP")
+                if IsInGroup() and target then -- refused in a boss fight: then it's not sent later either
+                    c.told = FF.SendNow("Y", ("S%s:%d"):format(target, math.floor((e - s) * 1000)), "GROUP") ~= "locked"
                 end
             end
             if db.track and windowOpen() then
@@ -395,10 +415,11 @@ FF.Init("Resurrect", function()
 
     -- A caster told us who they're resurrecting: fix (or add) their bar
     FF.OnComm("Y", function(payload, channel, who, key)
-        if key == FF.UnitKey("player") or channel == "GUILD" or channel == "WHISPER" or not db.track or not windowOpen() then
+        if FF.SameChar(key, FF.UnitKey("player")) or channel == "GUILD" or channel == "WHISPER" or not db.track or not windowOpen() then
             return
         end
-        local caster = who:match("^[^%-]+")
+        local from = FF.UnitByKey(key)
+        local caster = from and fullName(from) or who:match("^[^%-]+")
         if payload == "X" then
             if casts[caster] and not casts[caster].done then
                 casts[caster] = nil
@@ -410,14 +431,14 @@ FF.Init("Resurrect", function()
             return
         end
         local tu = unitFor(target)
+        target = tu and fullName(tu) or target
         local tc = tu and select(2, UnitClass(tu))
         tc = readable(tc) and tc or nil
         local c = casts[caster]
         if c and not c.done and not c.stopT then
             c.target, c.targetClass = target, tc or c.targetClass
         else
-            local u = FF.UnitByKey(key)
-            local class = u and select(2, UnitClass(u))
+            local class = from and select(2, UnitClass(from))
             local now = GetTime()
             casts[caster] = { caster = caster, class = readable(class) and class or nil, target = target,
                 targetClass = tc, startT = now, endT = now + tonumber(ms) / 1000 }
@@ -511,18 +532,24 @@ FF.Init("Resurrect", function()
 
     FF.Settings("Resurrect", function(L)
         L:Header("Tracker")
-        L:Toggle("Show who is resurrecting whom", db, "track", { onChange = listen })
-        local on = function() return db.track end
+        L:Toggle("Show who is resurrecting whom", db, "track", { onChange = function()
+            listen()
+            if not db.track then
+                wipe(casts)
+                M.Refresh()
+            end
+        end })
+        local on = function() return db.track, 'Turn on "Show who is resurrecting whom" first.' end
         L:Toggle("Also work in the open world", db, "openWorld", { onChange = listen,
-            tip = "Off: only inside dungeons and raids" })
+            tip = "Off: bars and announcements only inside dungeons and raids" })
         L:Slider("Most bars", db, "maxBars", 1, 20, 1, { dep = on })
-        L:Slider("Width", db, "width", 100, 300, 10, { dep = on })
+        L:Slider("Width", db, "width", 100, 300, 10, { dep = on, onChange = M.Refresh })
         L:Toggle("Show the title row", db, "showTitle", { dep = on, onChange = function()
             if display then
                 M.Refresh()
             end
         end })
-        L:Slider("Scale", db, "scale", 0.5, 2, 0.05, { dep = on })
+        L:Slider("Scale", db, "scale", 0.5, 2, 0.05, { dep = on, onChange = M.Refresh })
         L:Buttons({ { "Unlock / lock window", toggleMove } }, { dep = on })
 
         L:Header("Announce my resurrections")

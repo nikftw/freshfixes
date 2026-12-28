@@ -270,9 +270,8 @@ UI.BaseScale = windowScale
 -- The settings windows also follow the player's own scale, as far as they fit
 local function scaleFor(f)
     local s = windowScale()
-    local own = f.ffBig and FF.core and FF.core._scale
-    if own then
-        s = s * own / 100
+    if f.ffBig then
+        s = s * (FF.core and FF.core._scale or 100) / 100
         local w, h = GetPhysicalScreenSize()
         if w and h and w > 0 and h > 0 then
             s = math.min(s, 768 / f.ffH, 768 * w / h / f.ffW)
@@ -605,9 +604,16 @@ function UI.Slider(parent, w, min, max, step, get, set, fmt)
     end)
     function s:Refresh()
         quiet = true
-        local v = tonumber(get()) or min
+        local raw = get()
+        local v = tonumber(raw) or min
         self:SetValue(v)
         show(v)
+        if raw == nil and fmt then -- not set: say so ("game") if the page can
+            local ok, text = pcall(fmt, nil)
+            if ok and text then
+                s.value:SetText(text)
+            end
+        end
         quiet = false
         thumb:SetColorTexture(C.accent[1], C.accent[2], C.accent[3], 1)
     end

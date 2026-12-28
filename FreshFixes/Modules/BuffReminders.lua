@@ -50,6 +50,10 @@ FF.Init("BuffReminders", function()
         if not (spellName and C_UnitAuras and C_UnitAuras.GetAuraDataBySpellName) then
             return nil
         end
+        local hidden = C_Secrets and C_Secrets.ShouldAurasBeSecret and C_Secrets.ShouldAurasBeSecret()
+        if not readable(hidden) or hidden then
+            return nil -- a hidden buff would read as missing
+        end
         local ok, a = pcall(C_UnitAuras.GetAuraDataBySpellName, "player", spellName, "HELPFUL")
         if not ok or not readable(a) then
             return nil
@@ -148,7 +152,8 @@ FF.Init("BuffReminders", function()
                 left = timeLeft(spellName)
                 -- the Battle Shout Tracker already warns before your shout runs out:
                 -- with it on, only a missing shout is shown here
-                local warn = (b.key == "shout" and FF.IsEnabled("ShoutTracker")) and 0 or (db.warnSeconds or 60)
+                local st = b.key == "shout" and FF.Module("ShoutTracker")
+                local warn = (st and st.loaded and st.Reminds and st.Reminds()) and 0 or (db.warnSeconds or 60)
                 due = left ~= nil and left <= warn
             end
             if due then
@@ -213,6 +218,14 @@ FF.Init("BuffReminders", function()
     -- the "runs out in ..." time moves without events
     C_Timer.NewTicker(5, function()
         if not InCombatLockdown() then
+            check()
+        end
+    end)
+
+    FF.On("PLAYER_REGEN_DISABLED", function() -- just before the buttons lock
+        if preview then
+            preview:Cancel()
+            preview = nil
             check()
         end
     end)

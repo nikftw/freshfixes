@@ -16,6 +16,9 @@ FF.Init("Waypoints", function()
 
     local current       -- { mapID, x, y, name, source = "rxp" | "manual" }
     local ticker, frame
+    local placing       -- our own SetUserWaypoint is running
+    local ownPin        -- the player put a map pin where ours was: leave it alone
+    local dismissed     -- guide step the player cleared: wait for the next one
 
     ---------------------------------------------------------------------------
     -- Waypoint placement (Blizzard user waypoint + super tracking)
@@ -30,10 +33,13 @@ FF.Init("Waypoints", function()
         end
         local point = UiMapPoint and UiMapPoint.CreateFromCoordinates(mapID, x / 100, y / 100)
             or { uiMapID = mapID, position = CreateVector2D(x / 100, y / 100) }
-        local ok = pcall(C_Map.SetUserWaypoint, point)
-        if not ok then
+        placing = true
+        local ok, wasSet = pcall(C_Map.SetUserWaypoint, point)
+        placing = nil
+        if not ok or wasSet == false then
             return false
         end
+        ownPin = nil
         pcall(C_SuperTrack.SetSuperTrackedUserWaypoint, true)
         current = { mapID = mapID, x = x, y = y, name = name, source = source }
         M.Watch(true)
@@ -54,6 +60,10 @@ FF.Init("Waypoints", function()
     end
     M.Set, M.Clear = setWaypoint, clearWaypoint
 
+    local function same(p, mapID, x, y)
+        return p and p.mapID == mapID and math.abs(p.x - x) < 0.05 and math.abs(p.y - y) < 0.05
+    end
+
     ---------------------------------------------------------------------------
     -- RestedXP guide arrow
     ---------------------------------------------------------------------------
@@ -72,6 +82,12 @@ FF.Init("Waypoints", function()
         if not db.enabled or (current and current.source == "manual") then
             return
         end
+        if ownPin then
+            if C_Map.HasUserWaypoint() then
+                return
+            end
+            ownPin = nil
+        end
         local el = arrowElement()
         if not el then
             if current and current.source == "rxp" then
@@ -80,10 +96,13 @@ FF.Init("Waypoints", function()
             return
         end
         local mapID, x, y = tonumber(el.zone), tonumber(el.x), tonumber(el.y)
-        if current and current.mapID == mapID and math.abs(current.x - x) < 0.05 and math.abs(current.y - y) < 0.05 then
+        if same(current, mapID, x, y) or same(dismissed, mapID, x, y) then
             return
         end
-        setWaypoint(mapID, x, y, nil, "rxp")
+        dismissed = nil
+        if not setWaypoint(mapID, x, y, nil, "rxp") then
+            clearWaypoint() -- not the finished step's marker
+        end
     end
 
     -- Poll the guide arrow only while it's on screen
@@ -385,7 +404,7 @@ FF.Init("Waypoints", function()
             end
             preview = nil
             if frame then -- back to the real waypoint, if one is placed and tracked
-                frame:SetShown(current ~= nil and C_SuperTrack.IsSuperTrackingUserWaypoint())
+                frame:SetShown(current ~= nil and M.Tracked())
             end
             FF.print("Waypoint preview cleared.")
         end
@@ -406,8 +425,13 @@ FF.Init("Waypoints", function()
     end
 
     -- Someone else (map click, quest tracking) took over the super tracking
+    -- (your corpse outranks a waypoint: the game then points at the corpse)
+    function M.Tracked()
+        return C_SuperTrack.IsSuperTrackingUserWaypoint()
+            and C_SuperTrack.GetHighestPrioritySuperTrackingType() == Enum.SuperTrackingType.UserWaypoint
+    end
     local function trackingChanged()
-        if current and not C_SuperTrack.IsSuperTrackingUserWaypoint() then
+        if current and not M.Tracked() then
             if frame then
                 frame:Hide()
             end
@@ -416,8 +440,18 @@ FF.Init("Waypoints", function()
         end
     end
     local function waypointChanged()
-        if current and not C_Map.HasUserWaypoint() then
-            current = nil -- removed from the map by the player
+        if placing or not current then
+            return
+        end
+        local p = C_Map.GetUserWaypoint()
+        local gone = not C_Map.HasUserWaypoint()
+        if gone or (p and not same(current, p.uiMapID, p.position.x * 100, p.position.y * 100)) then
+            -- the player removed it, or put a pin of their own instead
+            if gone and current.source == "rxp" then
+                dismissed = current
+            end
+            ownPin = not gone or nil
+            current = nil
             M.Watch(false)
             if frame then
                 frame:Hide()
@@ -526,6 +560,7 @@ FF.Init("Waypoints", function()
         local word = rest:lower()
         if word == "" or word:find("^clear") or word:find("^reset") or word:find("^remove") then
             clearWaypoint()
+            dismissed, ownPin = nil, nil
             start()
             return
         end
@@ -571,16 +606,25 @@ FF.Init("Waypoints", function()
         L:Toggle("Follow the RestedXP guide", db, "enabled", { onChange = start })
         L:Buttons({
             { "Point at the current step", function()
+                if not (db.enabled and arrowElement()) then
+                    FF.print(db.enabled and "No RestedXP guide step to point at right now."
+                        or "Turn on Follow the RestedXP guide first.")
+                    return
+                end
+                dismissed, ownPin = nil, nil
                 clearWaypoint() -- re-placed (and super-tracked again) by start()
                 start()
             end },
             { "Clear waypoint", function()
+                if current and current.source == "rxp" then
+                    dismissed = current
+                end
                 clearWaypoint()
-            end },
+            end, "The guide's marker comes back at its next step" },
         })
 
         L:Header("Marker")
-        L:Toggle("Show the marker in the world", db, "marker")
+        L:Toggle("Show the marker in the world", db, "marker", { onChange = M.Style })
         local mk = function() return db.marker end
         L:Slider("Marker size", db, "markerSize", 12, 64, 1, { dep = mk, indent = 12 })
         L:Toggle("Fade when getting close", db, "fadeNear", { dep = mk, indent = 12 })
@@ -591,7 +635,7 @@ FF.Init("Waypoints", function()
         L:Color("Colour", db, "color", { r = 1, g = 0.82, b = 0.2 })
 
         L:Header("Off-screen arrow")
-        L:Toggle("Edge arrow when off screen", db, "arrow")
+        L:Toggle("Edge arrow when off screen", db, "arrow", { onChange = M.Style })
         local ar = function() return db.arrow end
         L:Slider("Arrow size", db, "arrowSize", 20, 80, 2, { dep = ar, indent = 12 })
         L:Slider("Distance from centre", db, "edge", 15, 48, 1, { dep = ar, indent = 12, fmt = function(v) return v .. "%" end })

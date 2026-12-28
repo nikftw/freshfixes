@@ -100,6 +100,16 @@ FF.Init("Marks", function()
         if ok and Exists(unit) then return unit end
     end
 
+    -- An action button aimed at a unit (a potion on yourself), not a unit frame
+    local function UsesUnit(frame)
+        if not frame.GetAttribute then return false end
+        for _, a in ipairs({ "type1", "*type1", "type" }) do
+            local ok, t = pcall(frame.GetAttribute, frame, a)
+            if ok and Accessible(t) and type(t) == "string" then return t ~= "target" end
+        end
+        return false
+    end
+
     local function GetFoci()
         if GetMouseFoci then
             local ok, foci = pcall(GetMouseFoci)
@@ -162,6 +172,7 @@ FF.Init("Marks", function()
                 if not ReadableFrame(frame) then break end
                 if frame == WorldFrame then accepted = true; break end
                 local candidate = FrameUnit(frame)
+                if candidate and UsesUnit(frame) then return nil end
                 if candidate then unit, accepted = unit or candidate, true; break end
                 frame = ParentFrame(frame)
             end
@@ -419,7 +430,7 @@ FF.Init("Marks", function()
         y = math.max(halfH, math.min(y / scale, screenH - halfH))
         wheel:ClearAllPoints()
         wheel:SetPoint("CENTER", UIParent, "BOTTOMLEFT",
-            x * scale / UIParent:GetEffectiveScale(), y * scale / UIParent:GetEffectiveScale())
+            x, y) -- offsets count in the wheel's own scale
     end
 
     local function OpenWorld()
@@ -555,11 +566,14 @@ FF.Init("Marks", function()
         if IsRaidMarkerSystemEnabled and Flag(IsRaidMarkerSystemEnabled) ~= true then worldSupported = false end
         worldWheel = MakeWheel("FreshFixesMarksWorldWheel", false, true)
         ApplyScale()
-        cursorWheel:SetAttribute("_onstate-combat", [[if newstate == "1" then self:Hide() end]])
+        cursorWheel:SetAttribute("_onstate-combat", [[if newstate == 1 then self:Hide() end]])
         RegisterStateDriver(cursorWheel, "combat", "[combat] 1; 0")
         cursorWheel:SetScript("OnHide", function() opened = nil; ResetIcons(cursorWheel) end)
         combatWheel:SetScript("OnHide", function() restrictedStarted = nil; ResetIcons(combatWheel) end)
-        combatWheel:SetScript("OnShow", function() RefreshPortrait(combatWheel, "target") end)
+        combatWheel:SetScript("OnShow", function()
+            restrictedStarted = GetTime()
+            RefreshPortrait(combatWheel, "target")
+        end)
         combatWheel:SetScript("OnUpdate", function(_, elapsed)
             AnimateIcons(combatWheel, elapsed)
             if restrictedStarted and not InCombatLockdown() then
@@ -652,6 +666,7 @@ FF.Init("Marks", function()
                 build()
             else
                 CloseCursor()
+                ApplyScale() -- changed in combat
                 InstallTargetDoubleClick()
             end
         elseif event == "PLAYER_REGEN_DISABLED" then
@@ -706,8 +721,8 @@ FF.Init("Marks", function()
     FF.Settings("Marks", function(L)
         L:Header("Marker Wheels")
         L:Desc("Double-click a mob (its model, nameplate or frame) to open a wheel of raid markers around it."
-            .. " Ctrl+double-click the ground for world markers; the centre clears them all. Right-click closes a wheel.")
-        L:Desc("In combat double clicks on the world can't open it: double-click the target frame, or bind"
+            .. " Ctrl+double-click the ground for world markers; the centre clears them all (on a mob's wheel it removes the mob's marker). Right-click closes a wheel.")
+        L:Desc("In combat double clicks on the world can't open it: double-click Blizzard's target frame, or bind"
             .. " \"Marker wheel\" keys under Options > Keybindings > Fresh Fixes. Those wheels mark your current target.")
         L:Slider("Wheel size", db, "scale", 0.6, 1.8, 0.05, { onChange = ApplyScale })
         L:Slider("Double-click speed (seconds)", db, "interval", 0.15, 0.8, 0.05,
