@@ -36,6 +36,7 @@ Or from this repo: `python tools/sync.py` mirrors into that path. `/ff` opens se
 | **Waypoints** | In-world waypoint for the current RestedXP guide step (`/ff way`). |
 | **Debuff Tracker** | Icons for core raid debuffs on your target: missing, lower rank or full. `/ff debuffs` |
 | **Time to Kill** | Movable estimate of how long the boss or your target has left to live. |
+| **Pull Timer** | `/pull 10` starts a countdown for the whole group (raid leader and assistants), `/pull 0` cancels. Shown as a bar, big numbers or Blizzard's own. |
 | **Aura Tracking** | Raid aura alerts for any buff or debuff by spell ID; share the set with the raid, import and export. `/ff aura` |
 | **Battle Shout Tracker** | For Warriors: who in your group is missing your Battle Shout (works in combat), plus a reminder before your shout runs out. `/ff shout` |
 | **Buff Reminders** | Righteous Fury (tanking paladins), Battle Shout (warriors) and Thorns (druids): a glowing icon when yours is missing or running out; click to cast. |
