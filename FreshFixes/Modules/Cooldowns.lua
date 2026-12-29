@@ -51,7 +51,7 @@ FF.Init("Cooldowns", function()
         sortBy = "spellReady", readyFirst = false, reverse = false,
         clickCall = true, barFills = false, showLastOn = true, barRight = true, nicknames = true,
         reqHighlight = true, reqAlert = true,
-        reqSound = "RAID_WARNING", reqDuration = 8, reqIconSize = 80, reqGlow = "solid", reqFrameIcon = true,
+        reqSound = "RAID_WARNING", reqDuration = 8, reqIconSize = 80, reqGlow = "solid", reqFrameIcon = true, reqReply = true,
         -- the optional icon-button display
         btnShow = false, btnLocked = true, btnSize = 36, btnPerRow = 6, btnGrow = "RIGHT",
         btnNames = true, btnClick = true,
@@ -753,6 +753,7 @@ FF.Init("Cooldowns", function()
         if FF.SameChar(key, myKey or FF.UnitKey("player")) then
             return -- our own message echoed back; recorded when sent
         end
+        M.heardAt = GetTime()
         local spells, lastOn = {}, {}
         if op == "U" then
             local name, rem, target = data:match("^([^:;]+):(%d+):?([^:;]*)$")
@@ -897,6 +898,12 @@ FF.Init("Cooldowns", function()
             spells[name], lacks[name] = nil, nil -- running both: Fresh Fixes' own report is newer
         end
         m = record(key, display, spells, nil, unit)
+        if m then
+            m.told = m.told or {} -- [spell] = true: their other add-on reports it
+            for name in pairs(spells) do
+                m.told[name] = true
+            end
+        end
         for name in pairs(m and lacks or {}) do
             m.no[name] = true
             m.spells[name] = nil
@@ -1158,6 +1165,50 @@ FF.Init("Cooldowns", function()
             end
         end
     end)
+    -- In a boss fight where nobody's reports have come through
+    function M.Blind()
+        return inFight and lockedDown() and (M.heardAt or 0) <= (M.bossAt or 0) + 3
+    end
+    -- Is "ready" certain? Only when the player's own add-on says so, and in a
+    -- boss fight only for what can be worked out without messages.
+    function M.Sure(m, spell)
+        if m.test then
+            return not m.guess
+        end
+        if myKey and FF.SameChar(m.key, myKey) then
+            return true
+        end
+        if M.Blind() and spell ~= "Rebirth" and spell ~= "Reincarnation" and not big(spell) then
+            return false
+        end
+        return (m.ours and m.ours[spell] or m.told and m.told[spell]) and true or false
+    end
+    -- Group members who are dead or offline: [player slot] = "Dead" / "Offline",
+    -- and a string that changes whenever what the displays show would
+    function M.Away()
+        local out, sig = {}, { tostring(M.Blind()) }
+        for _, u in ipairs(FF.GroupUnits()) do
+            local key = FF.UnitKey(u)
+            local on, dead = UnitIsConnected(u), UnitIsDeadOrGhost(u)
+            local feign = UnitIsFeignDeath and UnitIsFeignDeath(u)
+            local state = readable(on) and on == false and "Offline"
+                or readable(dead) and dead and not (readable(feign) and feign) and "Dead" or nil
+            if key and state then
+                out[slot(key)] = state
+                sig[#sig + 1] = key .. state
+            end
+        end
+        return out, table.concat(sig, " ")
+    end
+    -- Why this player can't use `spell` right now, or nil. A dead shaman can
+    -- still use Reincarnation; utility totems only say what's down.
+    function M.Out(away, m, spell)
+        local state = m.test and m.away or not m.test and m.key and away[slot(m.key)] or nil
+        if state == "Dead" and spell == "Reincarnation" then
+            return nil
+        end
+        return state
+    end
     function M.WatchBoss()
         boss:UnregisterAllEvents()
         for _, f in ipairs(watchers) do
@@ -1205,6 +1256,7 @@ FF.Init("Cooldowns", function()
     end
     FF.On("ENCOUNTER_START", function()
         inFight = true
+        M.bossAt = GetTime()
         M.WatchBoss()
     end)
     FF.On("ENCOUNTER_END", function()
@@ -1629,18 +1681,18 @@ FF.Init("Cooldowns", function()
     local TEST_SECONDS = 30
     local TEST_GROUP = {
         { "Oakhorn", "DRUID", { "Rebirth", "Innervate", "Tranquility", "Challenging Roar" } },
-        { "Leafsong", "DRUID", { "Rebirth", "Innervate", "Tranquility" } },
+        { "Leafsong", "DRUID", { "Rebirth", "Innervate", "Tranquility" }, nil, true }, -- no add-on: "Ready?"
         { "Stormcall", "SHAMAN", { "Reincarnation", "Mana Tide Totem", "Tremor Totem", "Poison Cleansing Totem",
             "Grounding Totem" } },
         { "Tidecaller", "SHAMAN", { "Reincarnation", "Mana Tide Totem", "Tremor Totem", "Disease Cleansing Totem",
             "Nature Resistance Totem" } },
-        { "Lightwell", "PRIEST", { "Power Infusion", "Fear Ward", "Contingency Plan", "Divine Grace", "Silence" } },
+        { "Lightwell", "PRIEST", { "Power Infusion", "Fear Ward", "Contingency Plan", "Divine Grace", "Silence" }, "Dead" },
         { "Brightvow", "PALADIN", { "Divine Intervention", "Lay on Hands", "Blessing of Protection", "Divine Shield", "Templar's Bulwark",
             "Hammer of Justice" } },
         { "Felspark", "WARLOCK", { "Soulstone Resurrection" } },
         { "Quickblade", "ROGUE", { "Kidney Shot" } },
         { "Ironwall", "WARRIOR", { "Shield Wall", "Last Stand", "Challenging Shout", "Recklessness", "Retaliation" } },
-        { "Frostweave", "MAGE", { "Ice Block", "Evocation", "Counterspell" } },
+        { "Frostweave", "MAGE", { "Ice Block", "Evocation", "Counterspell" }, "Offline" },
     }
     local testMembers, testTimer
 
@@ -1653,7 +1705,8 @@ FF.Init("Cooldowns", function()
         local now, n = GetTime(), 0
         testMembers = {}
         for _, p in ipairs(TEST_GROUP) do
-            local m = { key = "test:" .. p[1], name = p[1], class = p[2], test = true, spells = {}, total = {}, lastOn = {}, cd = {} }
+            local m = { key = "test:" .. p[1], name = p[1], class = p[2], test = true, spells = {}, total = {}, lastOn = {}, cd = {},
+                away = p[4], guess = p[5] }
             for _, spell in ipairs(p[3]) do
                 local cd = tracked[spell]
                 if cd then
@@ -1801,6 +1854,21 @@ FF.Init("Cooldowns", function()
         return db.show and active() and IsInGroup() and next(members) ~= nil
     end
 
+    -- The status text of one cooldown (bars and button tooltips); out = M.Out()
+    function M.StateText(m, spell, left, out)
+        if TOTEM_STATE[spell] then -- utility totem: down (time left) / not down
+            return left > 0 and (FF.Hex(FF.C.good) .. "Down " .. FF.Clock(left) .. "|r")
+                or (FF.Hex(FF.C.muted) .. "Not down|r")
+        elseif left > 0 then
+            return out and (FF.Hex(FF.C.muted) .. FF.Clock(left) .. "|r") or FF.Clock(left)
+        elseif out then
+            return FF.Hex(FF.C.muted) .. out .. "|r"
+        elseif M.Sure(m, spell) then
+            return FF.Hex(FF.C.good) .. "Ready|r"
+        end
+        return FF.Hex(FF.C.warn) .. "Ready?|r"
+    end
+
     local ticking -- something is on cooldown: redraw on the timer
     local function refreshBars()
         if not visible() then
@@ -1822,13 +1890,15 @@ FF.Init("Cooldowns", function()
                 acc = acc + dt
                 if acc > 0.5 then
                     acc = 0
-                    if ticking then
+                    if ticking or select(2, M.Away()) ~= win.awaySig then
                         refreshBars()
                     end
                 end
             end)
         end
         local rows, now = {}, GetTime()
+        local away
+        away, win.awaySig = M.Away()
         win.barRight = db.barRight
         win.locked = db.locked
         local wantTitle = db.showTitle or not db.locked
@@ -1860,20 +1930,16 @@ FF.Init("Cooldowns", function()
                 on = nicks.Get(on) or on
             end
             local totem = TOTEM_STATE[e.spell]
-            local right
-            if totem then -- utility totem: down (time left) / not down
-                right = e.left > 0 and (FF.Hex(FF.C.good) .. "Down " .. FF.Clock(e.left) .. "|r")
-                    or (FF.Hex(FF.C.muted) .. "Not down|r")
-            else
-                right = e.left > 0 and FF.Clock(e.left) or (FF.Hex(FF.C.good) .. "Ready|r")
-            end
+            local out = M.Out(away, e.m, e.spell)
+            local who = db.nicknames and FF.NickOr(e.m.key, e.m.name) or e.m.name
             rows[#rows + 1] = {
                 icon = spellIcon(e.spell),
-                text = (db.showSpellName and (e.spell .. "  ") or "") .. FF.ClassColor(e.m.class, db.nicknames and FF.NickOr(e.m.key, e.m.name) or e.m.name)
+                text = (db.showSpellName and (e.spell .. "  ") or "") .. (out and (FF.Hex(FF.C.muted) .. who .. "|r") or FF.ClassColor(e.m.class, who))
                     .. (on and (FF.Hex(FF.C.muted) .. " > " .. on .. "|r") or "")
                     .. (e.m.cd and e.m.cd[e.spell] and (FF.Hex(FF.C.muted) .. " (talented "
                         .. FF.Clock(e.m.cd[e.spell]) .. ")|r") or ""),
-                right = right,
+                right = M.StateText(e.m, e.spell, e.left, out),
+                dim = out ~= nil, -- dead or offline: greyed out
                 -- default: the red drains away as the cooldown comes back
                 -- (totems: green, the time the totem has left)
                 bar = e.left > 0 and (db.barFills and (1 - frac) or frac) or nil,
@@ -1909,24 +1975,32 @@ FF.Init("Cooldowns", function()
         return db.nicknames and FF.NickOr(m.key, m.name) or m.name
     end
 
-    -- Everyone with `spell`: ready first (others before me, so a click never
-    -- whispers myself while someone else has it), then soonest back
-    local function holders(spell, now)
+    -- Everyone with `spell`: dead and offline players last, ready first (known
+    -- before assumed, others before me, so a click never whispers myself while
+    -- someone else has it), then soonest back
+    local function holders(spell, now, away)
         local list = {}
         local me = myKey or FF.UnitKey("player")
         for _, m in pairs(data()) do
             local ready = m.spells[spell]
             if ready and (not TANK_ONLY[spell] or m.test or isTank(m)) then
-                list[#list + 1] = { m = m, left = math.max(0, ready - now),
+                list[#list + 1] = { m = m, left = math.max(0, ready - now), out = M.Out(away, m, spell),
+                    sure = M.Sure(m, spell),
                     mine = (not m.test and me and FF.SameChar(m.key, me)) and true or false }
             end
         end
         table.sort(list, function(a, b)
+            if (a.out == nil) ~= (b.out == nil) then
+                return a.out == nil
+            end
             if (a.left > 0) ~= (b.left > 0) then
                 return a.left == 0
             end
             if a.left ~= b.left then
                 return a.left < b.left
+            end
+            if a.sure ~= b.sure then
+                return a.sure
             end
             if a.mine ~= b.mine then
                 return b.mine
@@ -1942,15 +2016,10 @@ FF.Init("Cooldowns", function()
             return
         end
         local lines = {}
-        local totem = TOTEM_STATE[d.spell]
         for _, h in ipairs(d.list) do
-            local state
-            if totem then
-                state = h.left > 0 and (FF.Hex(FF.C.good) .. "Down " .. FF.Clock(h.left) .. "|r") or (FF.Hex(FF.C.muted) .. "Not down|r")
-            else
-                state = h.left > 0 and (FF.Hex(FF.C.muted) .. FF.Clock(h.left) .. "|r") or (FF.Hex(FF.C.good) .. "Ready|r")
-            end
-            lines[#lines + 1] = { text = FF.ClassColor(h.m.class, shownName(h.m)) .. "  " .. state }
+            local name = shownName(h.m)
+            lines[#lines + 1] = { text = (h.out and (FF.Hex(FF.C.muted) .. name .. "|r") or FF.ClassColor(h.m.class, name))
+                .. "  " .. M.StateText(h.m, d.spell, h.left, h.out) }
         end
         if #lines == 0 then
             lines[1] = { text = FF.Hex(FF.C.muted) .. "Nobody in the group has it|r" }
@@ -2034,7 +2103,7 @@ FF.Init("Cooldowns", function()
             acc = acc + dt
             if acc > 0.5 then
                 acc = 0
-                if btnTicking then
+                if btnTicking or select(2, M.Away()) ~= bwin.awaySig then
                     refreshButtons()
                 end
             end
@@ -2051,7 +2120,8 @@ FF.Init("Cooldowns", function()
             return
         end
         ensureBtnWin()
-        local now = GetTime()
+        local now, away = GetTime(), nil
+        away, bwin.awaySig = M.Away()
         local size = math.max(16, tonumber(db.btnSize) or 36)
         local per = math.max(1, tonumber(db.btnPerRow) or 6)
         local labelH = db.btnNames and 12 or 0
@@ -2059,7 +2129,7 @@ FF.Init("Cooldowns", function()
         local shown = {}
         for _, spell in ipairs(order) do
             if db.btnSpells[spell] then
-                local list = holders(spell, now)
+                local list = holders(spell, now, away)
                 if db.btnMode == "individual" and #list > 0 then
                     for _, h in ipairs(list) do -- one button per player with it
                         shown[#shown + 1] = { spell = spell, list = { h } }
@@ -2103,7 +2173,7 @@ FF.Init("Cooldowns", function()
             local list, ready, down, best = s.list, 0, 0, nil
             for _, h in ipairs(list) do
                 if h.left <= 0 then
-                    ready = ready + 1
+                    ready = ready + (h.out and 0 or 1) -- the dead and offline can't use it
                 else
                     btnTicking = true
                     down = down + 1
@@ -2136,7 +2206,7 @@ FF.Init("Cooldowns", function()
                 b.icon:SetDesaturated(not best)
                 b.icon:SetAlpha(best and 1 or (first and 0.6 or 0.35))
                 b.count:SetText(down > 1 and tostring(down) or "")
-            elseif first and ready == 0 then
+            elseif first and ready == 0 and first.left > 0 then
                 -- nobody has it: dim, swipe and clock to whoever gets it back first
                 local total = first.m.total and first.m.total[s.spell] or tracked[s.spell]
                 local start = first.m.spells[s.spell] - total
@@ -2153,8 +2223,8 @@ FF.Init("Cooldowns", function()
                     b.cd:Clear()
                     b.cdStart, b.cdDur = nil, nil
                 end
-                b.icon:SetDesaturated(not first)
-                b.icon:SetAlpha(first and 1 or 0.35)
+                b.icon:SetDesaturated(ready == 0) -- nobody has it, or only the dead and offline
+                b.icon:SetAlpha(ready > 0 and 1 or (first and 0.6 or 0.35))
                 b.timer:SetText("")
                 b.count:SetText(ready > 0 and db.btnMode ~= "individual" and tostring(ready) or "")
             end
@@ -2532,6 +2602,26 @@ FF.Init("Cooldowns", function()
         return db.reqHighlight or db.reqAlert
     end
 
+    -- Someone asked for `spell` and it isn't ready: whisper them the time left,
+    -- and tell the group again, since their window must have it wrong
+    local repliedAt = {}
+    function M.ReplyBusy(spell, unit, ask, left)
+        if not db.reqReply or left < 1 or (repliedAt[ask] and GetTime() - repliedAt[ask] < 10) then
+            return
+        end
+        repliedAt[ask] = GetTime()
+        sendUse(spell, left)
+        local name, realm = UnitName(unit)
+        local send = (C_ChatInfo and C_ChatInfo.SendChatMessage) or SendChatMessage
+        if not send or not (readable(name) and readable(realm)) or not name or (inFight and lockedDown()) then
+            return -- whispers are blocked in boss fights
+        end
+        if realm and realm ~= "" then
+            name = name .. "-" .. realm
+        end
+        pcall(send, ("%s: ready in %s"):format(spell, FF.Clock(left)), "WHISPER", nil, name)
+    end
+
     -- saidBusy: the request itself said it's on cooldown
     local lastAsk = {} -- [sender .. spell] = time; a click arrives as whisper and add-on message
     local function request(spell, key, who, forName, saidBusy)
@@ -2549,9 +2639,9 @@ FF.Init("Cooldowns", function()
         -- Nothing at all when I cannot use it: my own cooldown is the truth
         -- when it can be read. If it is hidden (boss fights), trust the
         -- "(ready in ...)" our request whisper adds when the requester sees it on cooldown.
-        local onCd = false
+        local onCd, left = false, nil
         if not TOTEM_STATE[spell] then
-            local left = remaining(spell)
+            left = remaining(spell)
             if left ~= nil then
                 onCd = left > 0
             else
@@ -2559,6 +2649,9 @@ FF.Init("Cooldowns", function()
             end
         end
         if onCd then
+            if left and not saidBusy then -- saidBusy: they can see the time already
+                M.ReplyBusy(spell, unit, ask, left)
+            end
             return
         end
         FF.PlaySound(db.reqSound)
@@ -2727,13 +2820,15 @@ FF.Init("Cooldowns", function()
             "A pretend request from you for one of your own cooldowns: sound, your raid frame highlighted and the warning" } },
             { dep = function() return wantRequests() end })
         local req = function() return wantRequests() end
+        L:Toggle("Reply with the time left", db, "reqReply", { dep = req,
+            tip = "When someone asks for a cooldown of yours that isn't ready, whispers them how long it still takes. Not in boss fights, where the game blocks whispers." })
         L:Select("Request sound", db, "reqSound", FF.SoundChoices, { dep = req, width = 180,
             onChange = function() FF.PlaySound(db.reqSound) end })
         L:Slider("Request duration (seconds)", db, "reqDuration", 3, 30, 1, { dep = req,
             tip = "How long the highlight and warning popup stay up" })
 
         L:Header("Tracked spells")
-        L:Desc("Fresh Fixes and ForeverCDs users report their own cooldowns, talents included. Everyone else is listed as ready until you see them cast, at the base cooldown. In boss fights the game blocks those reports: Rebirth, Reincarnation and the big defensives are worked out from what stays visible, the rest is corrected right after. Utility totems show whether each shaman has one down and how long it has left. Turn off spells you don't care about.")
+        L:Desc("Fresh Fixes and ForeverCDs users report their own cooldowns, talents included. Everyone else is listed as \"Ready?\" until you see them cast, at the base cooldown: ready as far as we know. Dead and offline players are greyed out. In boss fights the game blocks those reports: Rebirth, Reincarnation and the big defensives are worked out from what stays visible, the rest shows \"Ready?\" and is corrected right after. Utility totems show whether each shaman has one down and how long it has left. Turn off spells you don't care about.")
         L:Columns(2)
         for _, spell in ipairs(order) do
             L:Toggle(spellLabel(spell), db.off, spell, { invert = true, onChange = M.Refresh,

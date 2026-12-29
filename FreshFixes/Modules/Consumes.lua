@@ -15,7 +15,7 @@ FF.Init("Consumes", function()
         barTips = false,
         minMinutes = 5, minDurability = 30,
         barSize = 36, barSeconds = 30, barLabel = false,
-        barSpacing = 0, barActive = "hide", barMode = "always", barBorder = 0, barLocked = true,
+        barSpacing = 0, barActive = "hide", barMode = "always", barBorder = 0, barLocked = true, barCooldown = true,
         barZoom = 0, barBorderStyle = "solid", barAlpha = 100,
         barTextAnchor = "BOTTOMRIGHT", barTextX = -2, barTextY = 2, barTextSize = 14, barOutline = "outline", barFont = false,
     })
@@ -854,6 +854,86 @@ FF.Init("Consumes", function()
     -- raid reports, silent = sample players with no report. Never touches the real data.
     local pv = {}
 
+    -- Cooldown swipe and seconds on each button (an elixir locks the others for a moment)
+    local getItemCd = C_Container and C_Container.GetItemCooldown or C_Item.GetItemCooldown
+    local function cooldowns()
+        for _, b in ipairs(bar and bar.buttons or {}) do
+            local ok, start, dur = false, nil, nil
+            if db.barCooldown and getItemCd and b:IsShown() and not b.sample and not b.used then
+                ok, start, dur = pcall(getItemCd, b.itemID)
+            end
+            if ok and readable(start) and readable(dur) and start and dur and dur > 1.5 then -- not the global cooldown
+                b.cd.ends = start + dur
+                b.cd:SetCooldown(start, dur)
+                b.cd:Show()
+            else
+                b.cd.ends = nil
+                b.cd:Clear()
+                b.cd:Hide()
+            end
+        end
+    end
+    M.Cooldowns = cooldowns
+
+    -- Used or not: the buttons can't be hidden or changed in combat, so a used
+    -- one turns invisible (or grey with a tick) and a cover takes its clicks
+    local function setUsed(b, used)
+        b.used = used
+        b.cover:SetShown(used and true or false)
+        if used and db.barActive == "grey" then
+            b.tex:SetDesaturated(true)
+            b.tex:SetAlpha(0.45)
+            b.tick:Show()
+        else
+            b:SetAlpha(used and 0 or (db.barAlpha or 100) / 100)
+        end
+    end
+
+    -- I used an item: does `spellID` belong to one on the bar?
+    local lastClick
+    local function onUsed(_, _, _, _, spellID)
+        if not (bar and bar:IsShown()) or pv.on or not readable(spellID) or not spellID then
+            return
+        end
+        local hits = {}
+        for _, b in ipairs(bar.buttons) do
+            local s = b.slot
+            if b:IsShown() and not b.used and b.need and s and s.kind ~= "food" then -- food: eating isn't Well Fed yet
+                local _, sid = nil, nil
+                if getItemSpell then
+                    _, sid = getItemSpell(b.itemID)
+                end
+                if s.spells[spellID] or (readable(sid) and sid == spellID) then
+                    hits[#hits + 1] = b
+                end
+            end
+        end
+        for _, b in ipairs(hits) do
+            -- the same oil for both weapons: only the one you clicked
+            if #hits == 1 or (b.slot.kind ~= "weapon" and b.slot.kind ~= "offhand") or b == lastClick then
+                setUsed(b, true)
+            end
+        end
+        cooldowns()
+    end
+    local uses = CreateFrame("Frame")
+    uses:RegisterUnitEvent("UNIT_SPELLCAST_SUCCEEDED", "player")
+    uses:SetScript("OnEvent", onUsed)
+    FF.On("BAG_UPDATE_COOLDOWN", cooldowns)
+    -- Dying takes everything but a flask: those buttons are needed again
+    FF.On("PLAYER_DEAD", function()
+        for _, b in ipairs(bar and bar.buttons or {}) do
+            local s = b.slot
+            if b.used and s and s.type ~= "flask" and s.kind == "buff" then
+                setUsed(b, false)
+                b.tex:SetDesaturated(false)
+                b.tex:SetAlpha(1)
+                b.tick:Hide()
+            end
+        end
+        cooldowns()
+    end)
+
     local function showBar(states)
         if not db.bar or InCombatLockdown() or (pv.on and states ~= pv.states) then
             return -- the preview owns the bar while it runs
@@ -916,6 +996,21 @@ FF.Init("Consumes", function()
                             b.tick:SetPoint("CENTER")
                             b.cap = FF.Text(b, "small") -- short type name above the icon
                             b.cap:SetPoint("BOTTOM", b, "TOP", 0, 2)
+                            b.cd = CreateFrame("Cooldown", nil, b, "CooldownFrameTemplate")
+                            b.cd:SetAllPoints(b.tex)
+                            b.cd:SetDrawEdge(false)
+                            b.cd:SetHideCountdownNumbers(true) -- our own number, always there
+                            b.cd.text = b.cd:CreateFontString(nil, "OVERLAY")
+                            b.cd.text:SetPoint("CENTER")
+                            b.cd:SetScript("OnUpdate", function(cd)
+                                local left = (cd.ends or 0) - GetTime()
+                                cd.text:SetText(left > 60 and FF.Clock(left) or left > 0 and math.ceil(left) or "")
+                            end)
+                            b.cover = CreateFrame("Frame", nil, b)
+                            b.cover:SetAllPoints()
+                            b.cover:SetFrameLevel(b:GetFrameLevel() + 5)
+                            b.cover:EnableMouse(true)
+                            b.cover:Hide()
                             b:SetScript("OnEnter", function(self)
                                 if not db.barTips then
                                     return
@@ -934,6 +1029,7 @@ FF.Init("Consumes", function()
                                 GameTooltip:Show()
                             end)
                             b:SetScript("PostClick", function(self, _, down)
+                                lastClick = self
                                 if self.sample and not down then
                                     FF.print("Preview: this would use " .. itemName(self.itemID))
                                 end
@@ -945,7 +1041,7 @@ FF.Init("Consumes", function()
                             end)
                             bar.buttons[n] = b
                         end
-                        b.itemID, b.sample = id, sample
+                        b.itemID, b.sample, b.slot, b.need = id, sample, s, need
                         b.cap:SetText(s.short or s.label)
                         b.cap:SetShown(db.barLabel)
                         if not need or sample then
@@ -976,12 +1072,16 @@ FF.Init("Consumes", function()
         for i = 1, n do
             local b = bar.buttons[i]
             b:SetSize(size, size)
+            b.used = nil -- what's shown now is what the game says
+            b.cover:Hide()
             b:SetAlpha((db.barAlpha or 100) / 100)
+            b.cd.text:SetFont(FF.FONT, math.max(9, math.floor(size * 0.4)), "OUTLINE")
             b.tick:SetSize(size * 0.6, size * 0.6)
             b:ClearAllPoints()
             b:SetPoint("LEFT", (i - 1) * (size + gap), 0)
             FF.StyleBarButton(b, db, "bar")
         end
+        cooldowns()
         local unlocked = not db.barLocked
         local shown = math.max(n, unlocked and 4 or 0) -- unlocked and empty: room to grab
         bar:SetSize(math.max(10, shown * size + math.max(0, shown - 1) * gap), size)
@@ -2236,7 +2336,9 @@ FF.Init("Consumes", function()
             tip = "Where the bar shows, out of combat." })
         L:Select("Buffs already up", db, "barActive", { { "hide", "Hide their button" }, { "grey", "Grey out with a tick" } },
             { width = 220, dep = onBar, onChange = redraw,
-            tip = "What happens to the button of a buff you already have. It comes back when the buff is about to run out." })
+            tip = "What happens to the button of a buff you already have, also right after you use it in combat. It comes back when the buff is about to run out." })
+        L:Toggle("Show cooldowns", db, "barCooldown", { dep = onBar, onChange = function() M.Cooldowns() end,
+            tip = "The seconds until you can use the next one, such as after drinking an elixir." })
         L:Slider("Buff is running out under", db, "minMinutes", 0, 30, 1, { width = W, onChange = redraw,
             fmt = function(v) return v .. " min" end,
             tip = "A buff with less time left than this gets its button back, so you can refresh it in time. Raid check reports use it too. Food and rum last 15 minutes: keep it below that." })

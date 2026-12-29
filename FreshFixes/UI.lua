@@ -205,7 +205,7 @@ local function setBadges(self, r, list)
 end
 
 -- rows: { text, right, icon, coords, bar (0-1), barColor {r,g,b}, header, tooltip, onClick(d, button),
---         badges = { { icon, text, dim }, ... } }
+--         dim (icon greyed out), badges = { { icon, text, dim }, ... } }
 local function setRows(self, rows)
     self.lastRows = rows
     local n = math.min(#rows, self.maxRows)
@@ -269,6 +269,8 @@ local function setRows(self, rows)
                 r.icon:SetTexCoord(0.08, 0.92, 0.08, 0.92)
             end
             r.icon:SetWidth(size)
+            r.icon:SetDesaturated(d.dim and true or false)
+            r.icon:SetAlpha(d.dim and 0.5 or 1)
             r.icon:Show()
         else
             r.icon:SetWidth(1)

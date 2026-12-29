@@ -21,7 +21,7 @@ Or from this repo: `python tools/sync.py` mirrors into that path. `/ff` opens se
 | **Group Setup** | Import/apply raid layouts, auto-assist, and always-mark players. |
 | **Consumes** | Checks your buffs, weapon and bags against a list per spec, on ready checks and on a click-to-use bar; reports to the lead. |
 | **Protection Potions** | Click-to-use bar of the protection potions you carry (Greater, Frozen Rune, lesser): counts, cooldowns, absorb left. `/ff prot` unlocks it. |
-| **Raid Cooldowns** | Raid cooldown tracking and request alerts. Shared between Fresh Fixes users (all versions), also reads ForeverCDs cooldown messages and casts seen from players with no add-on. In boss fights, where the game blocks add-on messages, Rebirth, Reincarnation and big defensives are worked out from what stays visible. |
+| **Raid Cooldowns** | Raid cooldown tracking and request alerts. Shared between Fresh Fixes users (all versions), also reads ForeverCDs cooldown messages and casts seen from players with no add-on. In boss fights, where the game blocks add-on messages, Rebirth, Reincarnation and big defensives are worked out from what stays visible. "Ready?" marks cooldowns nobody has confirmed, and dead or offline players are greyed out. |
 | **Quality of Life** | Auto-repair, sell junk, faster loot, invite filters, and other Leatrix-style tweaks. |
 | **Map** | Unexplored tint, map icons, scale/fade, and unlocking the world map. |
 | **Graphics** | Visibility-focused graphics presets and CVars (camera, sparkles, self-highlight, and more). |
