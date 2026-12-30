@@ -11,7 +11,7 @@ local M = FF.Module("ProtPots")
 FF.Init("ProtPots", function()
     local readable = FF.readable
     local db = FF.DB("protpots", {
-        locked = true, size = 36, spacing = 2, grow = "RIGHT", alpha = 100, tips = true,
+        locked = true, size = 36, spacing = 0, grow = "RIGHT", alpha = 100, tips = true,
         hideMissing = true, showCount = true, showAbsorb = true, colorSchool = true,
         -- icon and count text, the same options as the Consumes bar (FF.StyleBarButton)
         barBorder = 0, barBorderStyle = "solid", barZoom = 0, barOutline = "outline", barFont = false,

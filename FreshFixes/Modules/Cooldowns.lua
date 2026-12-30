@@ -171,6 +171,14 @@ FF.Init("Cooldowns", function()
         end
         db.tremorSeed = true
     end
+    -- So do these stuns, interrupts and resurrections (once; same)
+    if not db.offSeed3 then
+        for _, n in ipairs({ "Hammer of Justice", "Kidney Shot", "Counterspell", "Silence",
+            "Soulstone Resurrection", "Divine Intervention", "Reincarnation" }) do
+            db.off[n] = true
+        end
+        db.offSeed3 = true
+    end
     db.extraIds = db.extraIds or {} -- [spell name] = spell ID for spells you added by ID
 
     local tracked, order, rank = {}, {}, {} -- [name] = cd, list, [name] = priority
@@ -1935,9 +1943,7 @@ FF.Init("Cooldowns", function()
             rows[#rows + 1] = {
                 icon = spellIcon(e.spell),
                 text = (db.showSpellName and (e.spell .. "  ") or "") .. (out and (FF.Hex(FF.C.muted) .. who .. "|r") or FF.ClassColor(e.m.class, who))
-                    .. (on and (FF.Hex(FF.C.muted) .. " > " .. on .. "|r") or "")
-                    .. (e.m.cd and e.m.cd[e.spell] and (FF.Hex(FF.C.muted) .. " (talented "
-                        .. FF.Clock(e.m.cd[e.spell]) .. ")|r") or ""),
+                    .. (on and (FF.Hex(FF.C.muted) .. " > " .. on .. "|r") or ""),
                 right = M.StateText(e.m, e.spell, e.left, out),
                 dim = out ~= nil, -- dead or offline: greyed out
                 -- default: the red drains away as the cooldown comes back
@@ -2776,57 +2782,6 @@ FF.Init("Cooldowns", function()
             tip = "Click a row: whisper that player to use it. Shift-click: ask for it in raid/party chat." })
         L:TitleToggle(db, function() return win end)
 
-        L:Header("Buttons")
-        L:Desc("A second display, on its own or next to the bars: one icon per spell you pick below, with how many have it ready and a countdown while nobody does. Hover for everyone's status.")
-        L:Toggle("Show cooldown buttons", db, "btnShow", { onChange = M.Wake })
-        local bon = function() return db.btnShow end
-        L:Buttons({ { "Unlock / lock buttons", function()
-            db.btnLocked = not db.btnLocked
-            M.Refresh()
-        end } }, { dep = bon })
-        L:Slider("Icon size", db, "btnSize", 20, 64, 2, { dep = bon, onChange = M.Refresh })
-        L:Slider("Buttons per row", db, "btnPerRow", 1, 20, 1, { dep = bon, onChange = M.Refresh,
-            tip = "Per column when growing vertically" })
-        L:Select("Show", db, "btnMode", { { "grouped", "Grouped: one button per spell" },
-            { "individual", "Individual: one per player" } }, { dep = bon, onChange = M.Refresh, width = 220,
-            tip = "Grouped: one button per spell with how many have it ready. Individual: a button for each player's cooldown." })
-        L:Select("Grow", db, "btnGrow", { { "RIGHT", "Horizontally" }, { "DOWN", "Vertically" } }, { dep = bon, onChange = M.Refresh })
-        L:Toggle("Show who has it", db, "btnNames", { dep = bon, onChange = M.Refresh,
-            tip = "Name under the icon: the first player with it ready, or (grey) whoever gets it back first" })
-        L:Toggle("Click to call cooldowns", db, "btnClick", { dep = bon, onChange = M.Refresh,
-            tip = "Click a button: whisper the first player with it ready. Shift-click: ask for it in raid/party chat." })
-        L:Desc("Spells with a button (separate from the bars' list below):")
-        L:Columns(2)
-        for _, spell in ipairs(order) do
-            L:Toggle(spellLabel(spell), db.btnSpells, spell, { dep = bon, onChange = M.Refresh,
-                icon = spellIcon(spell), tip = spellTip(spell) })
-        end
-
-        L:Header("Requests")
-        L:Toggle("Highlight on raid cooldown request", db, "reqHighlight", { onChange = M.ApplyRequest,
-            tip = "When someone clicks your cooldown in their window, puts a border on their raid frame and plays a sound. Nothing happens while that cooldown isn't ready." })
-        local hl = function() return db.reqHighlight end
-        L:Select("Frame glow style", db, "reqGlow", GLOW_STYLES, { dep = hl, width = 180,
-            tip = "Border drawn over the requester's raid/party frame" })
-        L:Toggle("Spell icon on their raid frame", db, "reqFrameIcon", { dep = hl,
-            tip = "The requested cooldown's icon in the middle of the requester's raid/party frame" })
-        L:Toggle("Raid warning on request", db, "reqAlert", { onChange = M.ApplyRequest,
-            tip = "Centre-screen popup with the spell icon: who requested which cooldown" })
-        local alert = function() return db.reqAlert end
-        L:Slider("Warning icon size", db, "reqIconSize", 24, 96, 4, { dep = alert, onChange = M.ResizeRequest,
-            tip = "Pixel size of the spell icon on the request popup" })
-        L:Buttons({ { "Unlock / lock warning", toggleReqLock, "Shows the warning so you can drag it where you want it" } }, { dep = alert })
-        L:Buttons({ { "Test request", testRequest,
-            "A pretend request from you for one of your own cooldowns: sound, your raid frame highlighted and the warning" } },
-            { dep = function() return wantRequests() end })
-        local req = function() return wantRequests() end
-        L:Toggle("Reply with the time left", db, "reqReply", { dep = req,
-            tip = "When someone asks for a cooldown of yours that isn't ready, whispers them how long it still takes. Not in boss fights, where the game blocks whispers." })
-        L:Select("Request sound", db, "reqSound", FF.SoundChoices, { dep = req, width = 180,
-            onChange = function() FF.PlaySound(db.reqSound) end })
-        L:Slider("Request duration (seconds)", db, "reqDuration", 3, 30, 1, { dep = req,
-            tip = "How long the highlight and warning popup stay up" })
-
         L:Header("Tracked spells")
         L:Desc("Fresh Fixes and ForeverCDs users report their own cooldowns, talents included. Everyone else is listed as \"Ready?\" until you see them cast, at the base cooldown: ready as far as we know. Dead and offline players are greyed out. In boss fights the game blocks those reports: Rebirth, Reincarnation and the big defensives are worked out from what stays visible, the rest shows \"Ready?\" and is corrected right after. Utility totems show whether each shaman has one down and how long it has left. Turn off spells you don't care about.")
         L:Columns(2)
@@ -2873,6 +2828,57 @@ FF.Init("Cooldowns", function()
             db._newSpell, db._newCd = "", ""
             FF.RebuildSettings("Cooldowns")
         end } })
+
+        L:Header("Buttons")
+        L:Desc("A second display, on its own or next to the bars: one icon per spell you pick below, with how many have it ready and a countdown while nobody does. Hover for everyone's status.")
+        L:Toggle("Show cooldown buttons", db, "btnShow", { onChange = M.Wake })
+        local bon = function() return db.btnShow end
+        L:Buttons({ { "Unlock / lock buttons", function()
+            db.btnLocked = not db.btnLocked
+            M.Refresh()
+        end } }, { dep = bon })
+        L:Slider("Icon size", db, "btnSize", 20, 64, 2, { dep = bon, onChange = M.Refresh })
+        L:Slider("Buttons per row", db, "btnPerRow", 1, 20, 1, { dep = bon, onChange = M.Refresh,
+            tip = "Per column when growing vertically" })
+        L:Select("Show", db, "btnMode", { { "grouped", "Grouped: one button per spell" },
+            { "individual", "Individual: one per player" } }, { dep = bon, onChange = M.Refresh, width = 220,
+            tip = "Grouped: one button per spell with how many have it ready. Individual: a button for each player's cooldown." })
+        L:Select("Grow", db, "btnGrow", { { "RIGHT", "Horizontally" }, { "DOWN", "Vertically" } }, { dep = bon, onChange = M.Refresh })
+        L:Toggle("Show who has it", db, "btnNames", { dep = bon, onChange = M.Refresh,
+            tip = "Name under the icon: the first player with it ready, or (grey) whoever gets it back first" })
+        L:Toggle("Click to call cooldowns", db, "btnClick", { dep = bon, onChange = M.Refresh,
+            tip = "Click a button: whisper the first player with it ready. Shift-click: ask for it in raid/party chat." })
+        L:Desc("Spells with a button (separate from the bars' list above):")
+        L:Columns(2)
+        for _, spell in ipairs(order) do
+            L:Toggle(spellLabel(spell), db.btnSpells, spell, { dep = bon, onChange = M.Refresh,
+                icon = spellIcon(spell), tip = spellTip(spell) })
+        end
+
+        L:Header("Requests")
+        L:Toggle("Highlight on raid cooldown request", db, "reqHighlight", { onChange = M.ApplyRequest,
+            tip = "When someone clicks your cooldown in their window, puts a border on their raid frame and plays a sound. Nothing happens while that cooldown isn't ready." })
+        local hl = function() return db.reqHighlight end
+        L:Select("Frame glow style", db, "reqGlow", GLOW_STYLES, { dep = hl, width = 180,
+            tip = "Border drawn over the requester's raid/party frame" })
+        L:Toggle("Spell icon on their raid frame", db, "reqFrameIcon", { dep = hl,
+            tip = "The requested cooldown's icon in the middle of the requester's raid/party frame" })
+        L:Toggle("Raid warning on request", db, "reqAlert", { onChange = M.ApplyRequest,
+            tip = "Centre-screen popup with the spell icon: who requested which cooldown" })
+        local alert = function() return db.reqAlert end
+        L:Slider("Warning icon size", db, "reqIconSize", 24, 96, 4, { dep = alert, onChange = M.ResizeRequest,
+            tip = "Pixel size of the spell icon on the request popup" })
+        L:Buttons({ { "Unlock / lock warning", toggleReqLock, "Shows the warning so you can drag it where you want it" } }, { dep = alert })
+        L:Buttons({ { "Test request", testRequest,
+            "A pretend request from you for one of your own cooldowns: sound, your raid frame highlighted and the warning" } },
+            { dep = function() return wantRequests() end })
+        local req = function() return wantRequests() end
+        L:Toggle("Reply with the time left", db, "reqReply", { dep = req,
+            tip = "When someone asks for a cooldown of yours that isn't ready, whispers them how long it still takes. Not in boss fights, where the game blocks whispers." })
+        L:Select("Request sound", db, "reqSound", FF.SoundChoices, { dep = req, width = 180,
+            onChange = function() FF.PlaySound(db.reqSound) end })
+        L:Slider("Request duration (seconds)", db, "reqDuration", 3, 30, 1, { dep = req,
+            tip = "How long the highlight and warning popup stay up" })
     end)
 
     FF.Command("cd", function(rest)
