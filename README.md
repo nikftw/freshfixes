@@ -31,8 +31,10 @@ Or from this repo: `python tools/sync.py` mirrors into that path. `/ff` opens se
 | **Resurrections** | Post-boss bars for who is rezing whom, plus your own res announce. |
 | **Marker Wheels** | Double-click a mob for a wheel of raid markers, Ctrl+double-click the ground for world markers; keybindings work in combat. `/ff marks` |
 | **Blessings** | PallyPower-compatible blessing assignments and a click-to-buff helper. |
+| **Totems** | Which totems every shaman in your group has down, with doubles marked. Shamans who turn it on share theirs. `/ff totems` unlocks it. |
 | **Auto-mark NPCs** | Mark mobs by NPC ID while hovering with a modifier key held. |
 | **Drop Cheapest** | On-screen junk icons with vendor price and free bag slots; click or `/ff drop` to delete (greys first). |
+| **Bag Filler** | For Warplate of Burden: `/ff fill` puts a single item in every empty bag slot, `/ff restack` puts the stacks back together. |
 | **Waypoints** | In-world waypoint for the current RestedXP guide step (`/ff way`). |
 | **Debuff Tracker** | Icons for core raid debuffs on your target: missing, lower rank or full. `/ff debuffs` |
 | **Time to Kill** | Movable estimate of how long the boss or your target has left to live. |

@@ -2,7 +2,7 @@
 ## Title: Fresh Fixes
 ## Notes: Guild raid & QoL toolkit
 ## Author: Fresh Fixes
-## Version: 0.8.2
+## Version: 0.9.0
 ## X-Curse-Project-ID: 1782392
 ## SavedVariables: FreshFixesDB
 ## OptionalDeps: EllesmereUI
@@ -44,12 +44,14 @@ Modules\Resurrect.lua
 Modules\Waypoints.lua
 Modules\Guild.lua
 Modules\DropCheapest.lua
+Modules\BagFiller.lua
 Modules\Marks.lua
 Modules\DebuffTracker.lua
 Modules\ShoutTracker.lua
 Modules\BuffReminders.lua
 Modules\NpcMarks.lua
 Modules\Blessings.lua
+Modules\Totems.lua
 Modules\TimeToKill.lua
 Modules\PullTimer.lua
 Modules\Auras.lua
